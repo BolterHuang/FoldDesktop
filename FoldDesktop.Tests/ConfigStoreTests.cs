@@ -102,4 +102,30 @@ public class ConfigStoreTests
         Assert.Empty(ConfigStore.Stacks);
         Assert.False(Directory.Exists(StoreManager.StoreDir(ConfigStore.Root, stack.Id)));
     }
+
+    [Fact]
+    public void DeleteStack_RestoreFails_KeepsStoreFilesAndReportsFailure()
+    {
+        ConfigStore.Load();
+        ConfigStore.Stacks.Clear();
+
+        var stack = ConfigStore.CreateStack("故障", physicalCenter: false);
+        string storeDir = StoreManager.StoreDir(ConfigStore.Root, stack.Id);
+        Directory.CreateDirectory(storeDir);
+        string stored = Path.Combine(storeDir, "keep.lnk");
+        File.WriteAllText(stored, "precious");
+        stack.Members.Add(new StackMember
+        {
+            Kind = "moved",
+            Path = stored,
+            // 非法路径：还原必然失败
+            OriginalPath = @"C:\fd<test>\keep.lnk",
+        });
+
+        int failed = ConfigStore.DeleteStack(stack);
+
+        Assert.True(failed > 0);
+        Assert.True(File.Exists(stored), "还原失败时 store 里的文件必须保留，绝不能被删");
+        Assert.DoesNotContain(stack, ConfigStore.Stacks);
+    }
 }

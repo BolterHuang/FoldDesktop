@@ -75,21 +75,37 @@ public static class StoreManager
             Restore(member.Path, member.OriginalPath);
     }
 
-    public static void RestoreAll(StackModel stack)
+    /// <summary>还原全部 moved 成员；返回失败数（失败成员保留登记，文件留在 store）。</summary>
+    public static int RestoreAll(StackModel stack)
     {
+        int failed = 0;
         foreach (var member in stack.Members.Where(m => m.Kind == "moved").ToList())
         {
-            try { RestoreMember(ConfigStore.Root, stack, member); }
-            catch { /* 外部占用等：保留 store 内文件，不丢数据 */ }
+            try
+            {
+                RestoreMember(ConfigStore.Root, stack, member);
+                stack.Members.Remove(member);
+            }
+            catch
+            {
+                failed++; // 保留成员登记，store 文件不删——绝不能吞掉失败还把文件删了
+            }
         }
-        stack.Members.RemoveAll(m => m.Kind == "moved");
+        return failed;
     }
 
     public static void DeleteStackStorage(string stackId)
     {
-        string dir = StoreDir(ConfigStore.Root, stackId);
-        if (Directory.Exists(dir))
-            Directory.Delete(dir, recursive: true);
+        try
+        {
+            string dir = StoreDir(ConfigStore.Root, stackId);
+            if (Directory.Exists(dir))
+                Directory.Delete(dir, recursive: true);
+        }
+        catch
+        {
+            // 被占用等：残留空目录无害，绝不因清理失败而崩溃
+        }
     }
 
     /// <summary>仅桌面根目录下的文件算「桌面图标」（子文件夹内不算）。</summary>

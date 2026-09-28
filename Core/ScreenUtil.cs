@@ -46,8 +46,4 @@ public static class ScreenUtil
         var pt = new System.Drawing.Point((int)physX, (int)physY);
         return Screen.FromPoint(pt).DeviceName;
     }
-
-    public static bool AllScreensContain(string deviceName) =>
-        Screen.AllScreens.Any(s =>
-            string.Equals(s.DeviceName, deviceName, StringComparison.OrdinalIgnoreCase));
 }

@@ -40,10 +40,14 @@ public partial class StackWindow : Window
         HookEvents();
         RefreshView();
 
-        Loaded += (_, _) =>
+        SourceInitialized += (_, _) =>
         {
-            CaptureBackdrop();
-            DesktopLayer.Attach(GetHandle());
+            var hwnd = GetHandle();
+            // 点击不激活窗口：激活会把窗口抬到普通窗口之上，破坏「桌面层」层级
+            long ex = NativeMethods.GetWindowLongEx(hwnd, NativeMethods.GWL_EXSTYLE).ToInt64();
+            NativeMethods.SetWindowLongEx(hwnd, NativeMethods.GWL_EXSTYLE,
+                new IntPtr(ex | NativeMethods.WS_EX_NOACTIVATE));
+            HwndSource.FromHwnd(hwnd)?.AddHook(WndProc);
         };
         Closed += (_, _) =>
         {
@@ -51,6 +55,33 @@ public partial class StackWindow : Window
             Instances.Remove(_stack.Id);
         };
         ConfigStore.ConfigChanged += OnConfigChanged;
+    }
+
+    private const int WM_NCHITTEST = 0x0084;
+
+    /// <summary>圆角矩形之外的透明像素穿透点击（WPF 默认整窗 HTCLIENT 会挡住下层）。</summary>
+    private IntPtr WndProc(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
+    {
+        if (msg != WM_NCHITTEST) return IntPtr.Zero;
+        long packed = lParam.ToInt64();
+        int sx = (short)(packed & 0xFFFF);
+        int sy = (short)((packed >> 16) & 0xFFFF);
+        var client = NativeMethods.ScreenToClientPx(hwnd, sx, sy);
+        var rect = NativeMethods.GetWindowRectPhysical(hwnd);
+        if (rect.W <= 0 || rect.H <= 0 || Width <= 0) return IntPtr.Zero;
+
+        double scale = rect.W / Width;
+        double r = 14 * scale;
+        double hw = rect.W / 2, hh = rect.H / 2;
+        double qx = Math.Abs(client.X - hw) - (hw - r);
+        double qy = Math.Abs(client.Y - hh) - (hh - r);
+        double dx = Math.Max(qx, 0), dy = Math.Max(qy, 0);
+        if (Math.Sqrt(dx * dx + dy * dy) > r)
+        {
+            handled = true;
+            return new IntPtr(-1); // HTTRANSPARENT
+        }
+        return IntPtr.Zero;
     }
 
     // ---------- 实例管理 ----------
@@ -68,6 +99,7 @@ public partial class StackWindow : Window
         // Show 前的 SetWindowPos 会被覆盖；定位必须发生在 Show 之后（同一调用栈内，无闪烁）。
         win.Show();
         RestorePosition(win, stack);
+        win.CaptureBackdrop(); // 定位完成后才截背景，否则截的是级联默认位置
         DesktopLayer.Attach(win.GetHandle());
     }
 
@@ -81,25 +113,17 @@ public partial class StackWindow : Window
 
     private static void RestorePosition(StackWindow win, StackModel stack)
     {
-        bool fresh = stack.X == 0 && stack.Y == 0;
-        bool monitorKnown = string.IsNullOrEmpty(stack.Monitor)
-            || ScreenUtil.AllScreensContain(stack.Monitor);
-
-        double x, y;
-        if (fresh || !monitorKnown)
+        // 新建/导入的堆叠没有 monitor 记录 → 放主屏中心；其余按存档坐标恢复
+        if (string.IsNullOrEmpty(stack.Monitor))
         {
-            (x, y) = ScreenUtil.PhysicalCenterOfPrimary(0);
-            stack.X = x;
-            stack.Y = y;
+            var (cx, cy) = ScreenUtil.PhysicalCenterOfPrimary(0);
+            stack.X = cx;
+            stack.Y = cy;
             stack.Monitor = ScreenUtil.PrimaryDeviceName;
         }
-        else
-        {
-            (x, y) = ScreenUtil.ClampToWorkArea(stack.X, stack.Y, CollapsedW, CollapsedH);
-            stack.X = x;
-            stack.Y = y;
-        }
-        NativeMethods.SetWindowPosPx(win.GetHandle(), x, y);
+        NativeMethods.SetWindowPosPx(win.GetHandle(), stack.X, stack.Y);
+        // Show 后再按物理像素夹取（坐标已换算为实际像素，避免 DIP/px 混用）
+        win.ClampIntoWorkArea();
     }
 
     // ---------- 外观 ----------
@@ -195,10 +219,8 @@ public partial class StackWindow : Window
                 FontSize = 11,
                 Foreground = Brushes.White,
                 TextAlignment = TextAlignment.Center,
-                TextWrapping = TextWrapping.Wrap,
+                TextWrapping = TextWrapping.NoWrap,
                 TextTrimming = TextTrimming.CharacterEllipsis,
-                MaxHeight = 34,
-                HorizontalAlignment = HorizontalAlignment.Center,
                 VerticalAlignment = VerticalAlignment.Bottom,
                 Margin = new Thickness(4, 0, 4, 2),
                 Effect = new DropShadowEffect { BlurRadius = 0, ShadowDepth = 1, Opacity = 0.85 },
@@ -377,30 +399,44 @@ public partial class StackWindow : Window
         try
         {
             if (ActualWidth < 10 || ActualHeight < 10) return;
-            Point origin = BackdropHost.PointToScreen(new Point(0, 0));
-            Point far = BackdropHost.PointToScreen(
-                new Point(BackdropHost.ActualWidth, BackdropHost.ActualHeight));
-            int x = (int)origin.X, y = (int)origin.Y;
-            int w = (int)Math.Ceiling(far.X - origin.X);
-            int h = (int)Math.Ceiling(far.Y - origin.Y);
-            if (w <= 0 || h <= 0) return;
+            IntPtr hwnd = GetHandle();
+            // 先隐藏自己再等一帧合成：否则截到的是窗口自身的像素，
+            // 每次重截都会把半透明叠加再叠一层，背景越来越黑（反馈回路）
+            NativeMethods.HideForCapture(hwnd);
+            NativeMethods.FlushComposition();
+            try
+            {
+                Point origin = BackdropHost.PointToScreen(new Point(0, 0));
+                Point far = BackdropHost.PointToScreen(
+                    new Point(BackdropHost.ActualWidth, BackdropHost.ActualHeight));
+                int x = (int)origin.X, y = (int)origin.Y;
+                int w = (int)Math.Ceiling(far.X - origin.X);
+                int h = (int)Math.Ceiling(far.Y - origin.Y);
+                if (w > 0 && h > 0)
+                {
+                    using var bmp = new System.Drawing.Bitmap(w, h);
+                    using (var g = System.Drawing.Graphics.FromImage(bmp))
+                        g.CopyFromScreen(x, y, 0, 0, new System.Drawing.Size(w, h));
 
-            using var bmp = new System.Drawing.Bitmap(w, h);
-            using (var g = System.Drawing.Graphics.FromImage(bmp))
-                g.CopyFromScreen(x, y, 0, 0, new System.Drawing.Size(w, h));
-
-            using var ms = new MemoryStream();
-            bmp.Save(ms, System.Drawing.Imaging.ImageFormat.Png);
-            ms.Position = 0;
-            var src = System.Windows.Media.Imaging.BitmapFrame.Create(
-                ms, System.Windows.Media.Imaging.BitmapCreateOptions.None,
-                System.Windows.Media.Imaging.BitmapCacheOption.OnLoad);
-            src.Freeze();
-            BackdropImage.Source = src;
+                    using var ms = new MemoryStream();
+                    bmp.Save(ms, System.Drawing.Imaging.ImageFormat.Png);
+                    ms.Position = 0;
+                    var src = System.Windows.Media.Imaging.BitmapFrame.Create(
+                        ms, System.Windows.Media.Imaging.BitmapCreateOptions.None,
+                        System.Windows.Media.Imaging.BitmapCacheOption.OnLoad);
+                    src.Freeze();
+                    BackdropImage.Source = src;
+                }
+            }
+            finally
+            {
+                NativeMethods.ShowAfterCapture(hwnd);
+            }
         }
         catch
         {
             // 桌面不可见（锁定/切换中）等：保留上一帧
+            try { NativeMethods.ShowAfterCapture(GetHandle()); } catch { }
         }
     }
 
@@ -433,8 +469,13 @@ public partial class StackWindow : Window
                 $"删除堆叠「{_stack.Name}」？\n其中已收纳的桌面文件将还原到原位置。",
                 "删除堆叠", MessageBoxButton.YesNo, MessageBoxImage.Question);
             if (ret != MessageBoxResult.Yes) return;
-            ConfigStore.DeleteStack(_stack);
+            string storeDir = StoreManager.StoreDir(ConfigStore.Root, _stack.Id);
+            int failed = ConfigStore.DeleteStack(_stack);
             CloseFor(_stack.Id);
+            if (failed > 0)
+                MessageBox.Show(
+                    $"有 {failed} 个文件未能还原到原位置，为避免数据丢失已保留在：\n{storeDir}",
+                    "部分文件未还原", MessageBoxButton.OK, MessageBoxImage.Warning);
         }));
         StackMenu.Opened += (_, _) =>
         {
@@ -508,7 +549,10 @@ public partial class StackWindow : Window
             return;
         }
         var files = (string[])e.Data.GetData(DataFormats.FileDrop)!;
-        e.Effects = files.Any(StoreManager.IsOnDesktop) ? DragDropEffects.Move : DragDropEffects.Copy;
+        // 预览效果与终态一致：只有全部文件都会被移动时才提示 Move
+        e.Effects = files.Length > 0 && files.All(StoreManager.IsOnDesktop)
+            ? DragDropEffects.Move
+            : DragDropEffects.Copy;
         e.Handled = true;
     }
 

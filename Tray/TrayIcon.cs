@@ -16,7 +16,8 @@ public sealed class TrayIcon : IDisposable
         menu.Items.Add("新建堆叠", null, (_, _) => NewStackRequested?.Invoke(this, EventArgs.Empty));
         menu.Items.Add("设置…", null, (_, _) => OpenSettingsRequested?.Invoke(this, EventArgs.Empty));
         menu.Items.Add(new ToolStripSeparator());
-        menu.Items.Add("退出", null, (_, _) => System.Windows.Forms.Application.Exit());
+        menu.Items.Add("退出", null, (_, _) =>
+            System.Windows.Application.Current?.Shutdown());
 
         _icon = new NotifyIcon
         {

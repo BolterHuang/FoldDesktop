@@ -18,6 +18,38 @@ public static class NativeMethods
     private static extern bool SetWindowPos(IntPtr hWnd, IntPtr hWndInsertAfter,
         int X, int Y, int cx, int cy, uint uFlags);
 
+    [DllImport("user32.dll")]
+    private static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
+
+    [DllImport("dwmapi.dll")]
+    private static extern int DwmFlush();
+
+    [DllImport("user32.dll", EntryPoint = "GetWindowLongPtrW")]
+    private static extern IntPtr GetWindowLongPtr64(IntPtr hWnd, int nIndex);
+
+    [DllImport("user32.dll", EntryPoint = "GetWindowLongW")]
+    private static extern int GetWindowLong32(IntPtr hWnd, int nIndex);
+
+    [DllImport("user32.dll", EntryPoint = "SetWindowLongPtrW")]
+    private static extern IntPtr SetWindowLongPtr64(IntPtr hWnd, int nIndex, IntPtr dwNewLong);
+
+    [DllImport("user32.dll", EntryPoint = "SetWindowLongW")]
+    private static extern int SetWindowLong32(IntPtr hWnd, int nIndex, int dwNewLong);
+
+    [DllImport("user32.dll")]
+    private static extern bool ScreenToClient(IntPtr hWnd, ref POINT lpPoint);
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct POINT
+    {
+        public int X, Y;
+    }
+
+    public const int SW_HIDE = 0;
+    public const int SW_SHOWNOACTIVATE = 4;
+    public const int GWL_EXSTYLE = -20;
+    public const int WS_EX_NOACTIVATE = 0x08000000;
+
     private const uint SWP_NOSIZE = 0x0001;
     private const uint SWP_NOZORDER = 0x0004;
     private const uint SWP_NOACTIVATE = 0x0010;
@@ -34,5 +66,28 @@ public static class NativeMethods
     {
         SetWindowPos(hwnd, IntPtr.Zero, (int)Math.Round(x), (int)Math.Round(y), 0, 0,
             SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+    }
+
+    public static void HideForCapture(IntPtr hwnd) => ShowWindow(hwnd, SW_HIDE);
+
+    public static void ShowAfterCapture(IntPtr hwnd) => ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+
+    /// <summary>等待 DWM 合成完当前帧：隐藏窗口后必须等到下一帧，截屏才不含自身。</summary>
+    public static void FlushComposition() => DwmFlush();
+
+    public static IntPtr GetWindowLongEx(IntPtr hwnd, int index) =>
+        IntPtr.Size == 8 ? GetWindowLongPtr64(hwnd, index) : new IntPtr(GetWindowLong32(hwnd, index));
+
+    public static void SetWindowLongEx(IntPtr hwnd, int index, IntPtr value)
+    {
+        if (IntPtr.Size == 8) SetWindowLongPtr64(hwnd, index, value);
+        else SetWindowLong32(hwnd, index, value.ToInt32());
+    }
+
+    public static POINT ScreenToClientPx(IntPtr hwnd, int screenX, int screenY)
+    {
+        var p = new POINT { X = screenX, Y = screenY };
+        ScreenToClient(hwnd, ref p);
+        return p;
     }
 }

@@ -18,6 +18,9 @@ public partial class SettingsWindow : Window
 
         BlurSlider.Value = ConfigStore.Settings.BlurRadius;
         BorderSlider.Value = ConfigStore.Settings.BorderWidth;
+        // _loadingUi 期间 ValueChanged 被跳过，这里直接补上初值文本
+        BlurValueText.Text = $"{BlurSlider.Value:0} px";
+        BorderValueText.Text = $"{BorderSlider.Value:0.#} px";
         AutostartCheck.IsChecked = IsAutostartEnabled();
         _loadingUi = false;
 
@@ -136,8 +139,13 @@ public partial class SettingsWindow : Window
             $"删除堆叠「{stack.Name}」？\n其中已收纳的桌面文件将还原到原位置。",
             "删除堆叠", MessageBoxButton.YesNo, MessageBoxImage.Question);
         if (ret != MessageBoxResult.Yes) return;
-        ConfigStore.DeleteStack(stack);
+        string storeDir = StoreManager.StoreDir(ConfigStore.Root, stack.Id);
+        int failed = ConfigStore.DeleteStack(stack);
         RefreshStackList();
+        if (failed > 0)
+            MessageBox.Show(this,
+                $"有 {failed} 个文件未能还原到原位置，为避免数据丢失已保留在：\n{storeDir}",
+                "部分文件未还原", MessageBoxButton.OK, MessageBoxImage.Warning);
     }
 
     // ---------- 成员移出 ----------

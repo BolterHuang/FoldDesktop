@@ -42,6 +42,8 @@ public static class ConfigStore
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
         WriteIndented = true,
+        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
+        PropertyNameCaseInsensitive = true,
         DefaultIgnoreCondition = JsonIgnoreCondition.Never,
     };
 
@@ -57,6 +59,9 @@ public static class ConfigStore
     {
         Directory.CreateDirectory(Root);
         Settings = ReadJson<AppSettings>(SettingsPath) ?? new AppSettings();
+        // 配置可能被手改成越界值：夹取后再用
+        Settings.BlurRadius = Math.Clamp(Settings.BlurRadius, 0, 64);
+        Settings.BorderWidth = Math.Clamp(Settings.BorderWidth, 0, 6);
         var stacks = ReadJson<List<StackModel>>(StacksPath);
         Stacks.Clear();
         if (stacks != null)
@@ -103,13 +108,17 @@ public static class ConfigStore
         return stack;
     }
 
-    public static void DeleteStack(StackModel stack)
+    /// <summary>删除堆叠：先还原 moved 成员，全部成功才清 store 目录。
+    /// 返回未还原数（>0 时文件保留在 store，调用方应把该路径告知用户）。</summary>
+    public static int DeleteStack(StackModel stack)
     {
-        StoreManager.RestoreAll(stack);
-        StoreManager.DeleteStackStorage(stack.Id);
+        int failed = StoreManager.RestoreAll(stack);
+        if (failed == 0)
+            StoreManager.DeleteStackStorage(stack.Id);
         Stacks.Remove(stack);
         SaveStacks();
         RaiseChanged();
+        return failed;
     }
 
     public static StackModel? FindStack(string id) => Stacks.FirstOrDefault(s => s.Id == id);
