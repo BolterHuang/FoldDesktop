@@ -8,6 +8,7 @@ namespace FoldDesktop;
 public partial class App : Application
 {
     private Mutex? _singleInstanceMutex;
+    private bool _primaryInstance;
     private TrayIcon? _tray;
 
     protected override void OnStartup(StartupEventArgs e)
@@ -15,8 +16,10 @@ public partial class App : Application
         base.OnStartup(e);
 
         _singleInstanceMutex = new Mutex(true, "FoldDesktop_SingleInstance", out bool createdNew);
+        _primaryInstance = createdNew;
         if (!createdNew)
         {
+            // 次实例：不加载、不写任何配置，直接退出（否则 OnExit 会覆盖主实例的数据）
             Shutdown();
             return;
         }
@@ -46,10 +49,13 @@ public partial class App : Application
 
     protected override void OnExit(ExitEventArgs e)
     {
-        _tray?.Dispose();
-        ConfigStore.SaveStacks();
-        ConfigStore.SaveSettings();
-        _singleInstanceMutex?.ReleaseMutex();
+        if (_primaryInstance)
+        {
+            _tray?.Dispose();
+            ConfigStore.SaveStacks();
+            ConfigStore.SaveSettings();
+            _singleInstanceMutex?.ReleaseMutex();
+        }
         base.OnExit(e);
     }
 }

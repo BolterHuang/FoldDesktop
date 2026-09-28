@@ -64,8 +64,10 @@ public partial class StackWindow : Window
         }
         var win = new StackWindow(stack);
         Instances[stack.Id] = win;
-        RestorePosition(win, stack);
+        // 先 Show 再定位：Show() 会按 WPF 内部 Left/Top（默认级联位）重设窗口，
+        // Show 前的 SetWindowPos 会被覆盖；定位必须发生在 Show 之后（同一调用栈内，无闪烁）。
         win.Show();
+        RestorePosition(win, stack);
         DesktopLayer.Attach(win.GetHandle());
     }
 
@@ -293,6 +295,10 @@ public partial class StackWindow : Window
     {
         RootBorder.DragOver += HandleDragOver;
         RootBorder.Drop += HandleDrop;
+        CollapseButton.Click += (_, _) =>
+        {
+            if (!_animating) Collapse();
+        };
 
         RootGrid.PreviewMouseLeftButtonDown += (_, e) =>
         {
