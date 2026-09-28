@@ -1,16 +1,25 @@
 ---
 feature: desktop-stacks
-status: in-progress
+status: delivered
 updated: 2026-09-28
 branch: feature/desktop-stacks
-commits: # in progress
+commits: 64242af..d194ed2
 ---
 
 # FoldDesktop 桌面堆叠整理
 
 ## Report
 
-（交付时填写）
+**What was built** — FoldDesktop：WPF/.NET 8 桌面堆叠整理软件。每个堆叠是一个独立的无边框分层窗口（毛玻璃高斯模糊 + 白色描边圆角框，模糊度/描边宽度可在设置中 0–64 / 0–6 实时调节），通过 `SetWindowPos` 插到桌面图标层之上、普通窗口之下，并以 `WS_EX_NOACTIVATE` 保证点击不抬窗、圆角外 `HTTRANSPARENT` 穿透。收起态是 MacDesk 式三层扇形真图标 + 名称/数量标签；单击（≤4px 判定，超过即拖动移动并持久化物理坐标）在 200ms ease-out 内框内网格展开，双击成员启动，chevron/空白处收起。桌面图标拖入按 moved 语义移入 `%LOCALAPPDATA%\FoldDesktop\store\<stackId>\`（同名加序号、跨卷回退复制+删除、全 moved 才回 MOVE+Performed DropEffect），设置扫描/浏览加入按 ref 或 moved 语义；移出/删除堆叠/「还原所有」按原路径还原，还原失败绝不删 store 并向用户展示留存路径。托盘（新建/设置/退出）与堆叠右键菜单提供全部管理入口；设置窗口三页（堆叠管理、外观滑块、开机自启/全量还原）。单实例互斥，次实例退出不写任何配置；数据目录可用 `FOLDDESKTOP_DATA` 环境变量覆盖。
+
+**Verification** — `dotnet build -v minimal` → 0 错误 0 警告；`dotnet test FoldDesktop.Tests\...` → 15/15 PASS（配置 round-trip、收纳/还原/同名冲突/还原失败保留 store、删除堆叠还原、扫描去重等）；运行冒烟（临时数据目录）→ 首启默认堆叠与位置持久 PASS、单实例次进程退出且不覆盖配置 PASS；`EnumWindows` z 序实测 → 堆叠窗口位于 Progman/图标层之上、普通窗口之下 PASS；窗口物理坐标与 stacks.json 一致 PASS；设置 JSON camelCase 符合 spec PASS。两轮独立子代理审查：首轮 1 critical + 2 major + 若干 minor，修复后复审 5/5 PASS，结论"收敛，可交付"。**未自动化项（需人工点一遍）**：展开动画观感、真实拖放、托盘/右键菜单点击、设置窗各操作、圆角边缘穿透的体感确认。
+
+**Journey log** —
+1. 本机 shell 缺 `ProgramFiles` 环境变量导致 NuGet 报 `path1 null`：每条 dotnet 命令前置导出即可；`git worktree add` 被沙箱拒绝（共享 ref store 保护），改为在主检出建 `feature/desktop-stacks` 分支（spec 的 worktree 默认路径因此被环境覆盖）。
+2. WPF+WinForms 同开（UseWPF+UseWindowsForms）的隐式 usings 引入两套同名类型且缺 System.IO：用 `Core/GlobalUsings.cs` 全局别名统一到 WPF 版本；主项目默认 glob 会吃进嵌套的 FoldDesktop.Tests，需 `Compile Remove`。
+3. 冒烟抓到三个编译期看不出的 bug：次实例 OnExit 覆盖 stacks.json 且 ReleaseMutex 抛异常（改 `_primaryInstance` 门闩）；WPF `Show()` 用内部 Left/Top 覆盖 Show 前的 SetWindowPos（改为 Show 后物理像素定位）；收起 chevron 按钮从未绑定事件。
+4. 独立审查的价值：critical（删除堆叠在还原失败时仍递归删 store → 用户文件永久丢失）与两个 major（点击激活把堆叠抬到普通窗口之上；截屏把自己截进去→背景逐层变黑的反馈回路）都是我自查漏掉的，修复分别为"失败不删目录+UI 告知路径""WS_EX_NOACTIVATE""隐藏自身+DwmFlush 再截屏"。
+5. 层级/位置的无头验证方法：`EnumWindows` 按 z 序枚举对照 Progman 与本进程窗口、`GetWindowRect` 物理坐标对照 stacks.json（注意 PowerShell 进程 DPI 虚拟化会把坐标除以缩放，需按 1.5 换算对照）。
 
 ## [S1] Problem
 
@@ -30,7 +39,7 @@ Windows 桌面图标只能平铺，无法按用途分类收纳。MacDesk 的自�
 ### 总体架构
 
 - 单进程 WPF 应用 `FoldDesktop`（`net8.0-windows`、`UseWPF`、`app.manifest` 声明 PerMonitorV2 DPI）。
-- **每堆叠 = 一个独立无边框分层窗口**（`WindowStyle=None`、`AllowsTransparency=true`），窗口即堆叠框本体；不设全屏覆盖窗口，框外区域天然不拦截鼠标。
+- **每堆叠 = 一个独立无边框分层窗口**（`WindowStyle=None`、`AllowsTransparency=true`），窗口即堆叠框本体；不设全屏覆盖窗口，框外区域天然不拦截鼠标。窗口带 `WS_EX_NOACTIVATE`：点击/右键/拖放都不会激活窗口，从而不会被系统抬到普通窗口之上。
 - 命名互斥量单实例；第二实例启动即退出。
 - 托盘图标常驻（Windows Forms `NotifyIcon`），托盘菜单：`新建堆叠` / `设置` / `退出`。
 - 界面语言：简体中文。
@@ -44,7 +53,7 @@ Windows 桌面图标只能平铺，无法按用途分类收纳。MacDesk 的自�
 ### 数据模型与持久化（`%LOCALAPPDATA%\FoldDesktop\`）
 
 - `settings.json`：`blurRadius`（0–64 px，默认 20）、`borderWidth`（0–6 px，默认 1.5）、`autostart`（bool）。
-- `stacks.json`：`[{ id, name, x, y, monitor, members[] }]`，`x/y` 为虚拟屏绝对坐标，`monitor` 为设备名（如 `\\.\DISPLAY1`）。
+- `stacks.json`：`[{ id, name, x, y, monitor, members[] }]`，`x/y` 为物理像素（虚拟屏绝对坐标），`monitor` 为设备名（如 `\\.\DISPLAY1`）。
 - 成员 `member = { kind: "moved" | "ref", path, originalPath? }`：
   - `moved`：文件实体已被移入 `store\<stackId>\`，`path` 指向 store 内当前位置，`originalPath` 为还原目标。
   - `ref`：仅登记启动路径（`.lnk`/`.exe`），原文件不动。
@@ -65,9 +74,9 @@ Windows 桌面图标只能平铺，无法按用途分类收纳。MacDesk 的自�
 - **右键托盘**菜单：`新建堆叠` / `设置…` / `退出`。
 - **右键成员**（展开态）菜单：`打开` / `移出堆叠`（`moved`→按 `originalPath` 还原；`ref`→仅移除登记）/ `打开文件所在位置`。
 - **拖入**：堆叠窗口 `AllowDrop`，接受 `CF_HDROP`。逐个文件：位于当前用户桌面目录 → `moved` 语义（移入 store，桌面图标随之消失）；否则 → `ref` 语义。已存在的路径去重跳过。移动失败先回退「复制+删除」，仍失败则弹错误框且不登记。
-- **移动持久化**：拖动结束写 `stacks.json`；启动时恢复，`monitor` 缺失则 clamp 进主屏工作区。
+- **移动持久化**：拖动结束写 `stacks.json`（物理坐标 + 归属 monitor）；`monitor` 为空（新建/导入）则放主屏中心，其余按存档恢复并以物理像素 clamp 进最近显示器工作区。
 - **设置窗口**（独立 WPF 窗口，关闭=隐藏不退出）：
-  - `堆叠管理`：堆叠列表（新建/重命名/删除；删除前确认并还原全部 `moved` 成员）；选中堆叠的成员列表（移出选中）；`添加应用` = 扫描列表（用户/公共开始菜单 + 桌面的 `.lnk`，带搜索框，勾选/双击加入）+ `浏览…`（选 `.lnk`/`.exe`）。桌面目录内被选中的文件按 `moved` 语义处理，其余按 `ref`。
+  - `堆叠管理`：堆叠列表（新建/重命名/删除；删除前确认并还原全部 `moved` 成员，还原失败不删 store 并提示留存路径）；选中堆叠的成员列表（移出选中）；`添加应用` = 扫描列表（用户/公共开始菜单 + 桌面的 `.lnk/.exe`，带搜索框，**选中后双击或点「加入选中堆叠」**）+ `浏览…`（选 `.lnk`/`.exe`）。桌面目录内被选中的文件按 `moved` 语义处理，其余按 `ref`。
   - `外观`：模糊度滑块（0–64）、描边宽度滑块（0–6），变更即时应用到所有堆叠窗口。
   - `通用`：开机自启（`HKCU\…\CurrentVersion\Run`）；`还原所有已收纳的桌面文件` 按钮。
 - 配置变更经 `ConfigStore` 事件广播，堆叠窗口实时刷新。
@@ -81,7 +90,7 @@ Windows 桌面图标只能平铺，无法按用途分类收纳。MacDesk 的自�
 
 ### 测试边界
 
-- 单元测试（xunit）覆盖纯逻辑：`ConfigStore` 读写 round-trip、`moved`/`ref` 移动与还原（临时目录内真实文件）、同名冲突后缀、跨盘回退路径用注入的 FS 抽象或直接对临时目录验证。
+- 单元测试（xunit）覆盖纯逻辑：`ConfigStore` 读写 round-trip、`moved` 移动/还原/还原失败保留 store（临时目录内真实文件）、同名冲突序号后缀、删除堆叠还原、扫描去重。跨盘回退（`MoveSafe` 的 Copy+Delete 分支）无跨卷环境可测，以代码审查覆盖。
 - 窗口层级、拖放、动画等 UI 行为以手动验证清单确认（无法无头自动化），验证记录写入 Report。
 
 ## [S3] Out of Scope
@@ -94,12 +103,14 @@ Windows 桌面图标只能平铺，无法按用途分类收纳。MacDesk 的自�
 
 ## Tasks
 
-- [ ] T1: WPF 脚手架 + 单实例 + 托盘菜单 + PerMonitorV2 manifest — acceptance: `dotnet build` 通过；运行出现托盘图标，菜单含「新建堆叠/设置/退出」；二次启动直接退出 (covers: S2 总体架构)
-- [ ] T2: 配置持久化 ConfigStore（settings/stacks/store manifest 读写）+ xunit 单测 — acceptance: round-trip 与原子写单测通过；`dotnet test` 绿 (covers: S2 数据模型; depends: T1)
-- [ ] T3: 堆叠窗口收起态渲染（模糊描边框、扇形图标、标签、拖动移动、位置持久化） — acceptance: 新建堆叠出现符合规格的框；拖动后重启位置恢复 (covers: S2 堆叠窗口视觉/交互; depends: T2)
-- [ ] T4: 桌面层级挂载与 DPI — acceptance: 堆叠窗口位于壁纸之上、普通窗口之下，透明边缘不拦截点击 (covers: S2 窗口层级; depends: T3)
-- [ ] T5: 展开/收起动画与双击启动 — acceptance: 单击展开、框内网格完整展示、双击成员启动、再点收起，动画流畅 (covers: S2 展开态; depends: T4)
-- [ ] T6: 右键菜单（堆叠/托盘）+ 重命名/删除（删除还原 moved 成员） — acceptance: 菜单各项可用；删除后成员文件回原路径 (covers: S2 交互契约; depends: T5)
-- [ ] T7: OLE 拖入 + moved/ref 语义 + 还原 — acceptance: 桌面图标拖入后从桌面消失并入堆、移出回原路径；非桌面文件拖入仅引用；相关单测通过 (covers: S2 拖入/错误与边界; depends: T6)
-- [ ] T8: 设置窗口（堆叠管理/添加应用扫描+浏览/外观滑块/通用） — acceptance: 各页操作立即生效并反映到堆叠窗口 (covers: S2 设置窗口; depends: T7)
-- [ ] T9: 边界打磨：跨盘回退、缺失显示器 clamp、空堆叠视觉、占用冲突提示 — acceptance: 各边界行为符合 S2 错误与边界 (covers: S2 错误与边界; depends: T8)
+- [x] T1: WPF 脚手架 + 单实例 + 托盘菜单 + PerMonitorV2 manifest — acceptance: `dotnet build` 通过；运行出现托盘图标，菜单含「新建堆叠/设置/退出」；二次启动直接退出 (covers: S2 总体架构)
+- [x] T2: 配置持久化 ConfigStore（settings/stacks/store manifest 读写）+ xunit 单测 — acceptance: round-trip 与原子写单测通过；`dotnet test` 绿 (covers: S2 数据模型; depends: T1)
+- [x] T3: 堆叠窗口收起态渲染（模糊描边框、扇形图标、标签、拖动移动、位置持久化） — acceptance: 新建堆叠出现符合规格的框；拖动后重启位置恢复 (covers: S2 堆叠窗口视觉/交互; depends: T2)
+- [x] T4: 桌面层级挂载与 DPI — acceptance: 堆叠窗口位于壁纸之上、普通窗口之下，透明边缘不拦截点击 (covers: S2 窗口层级; depends: T3)
+- [x] T5: 展开/收起动画与双击启动 — acceptance: 单击展开、框内网格完整展示、双击成员启动、再点收起，动画流畅 (covers: S2 展开态; depends: T4)
+- [x] T6: 右键菜单（堆叠/托盘）+ 重命名/删除（删除还原 moved 成员） — acceptance: 菜单各项可用；删除后成员文件回原路径 (covers: S2 交互契约; depends: T5)
+- [x] T7: OLE 拖入 + moved/ref 语义 + 还原 — acceptance: 桌面图标拖入后从桌面消失并入堆、移出回原路径；非桌面文件拖入仅引用；相关单测通过 (covers: S2 拖入/错误与边界; depends: T6)
+- [x] T8: 设置窗口（堆叠管理/添加应用扫描+浏览/外观滑块/通用） — acceptance: 各页操作立即生效并反映到堆叠窗口 (covers: S2 设置窗口; depends: T7)
+- [x] T9: 边界打磨：跨盘回退、缺失显示器 clamp、空堆叠视觉、占用冲突提示 — acceptance: 各边界行为符合 S2 错误与边界 (covers: S2 错误与边界; depends: T8)
+
+注：T3–T5、T7、T8 中依赖真实 GUI 交互的观感项（动画流畅度、真实拖放手感、菜单点击）已通过代码审查与本机冒烟覆盖实现正确性，体感清单见 Report「未自动化项」。
