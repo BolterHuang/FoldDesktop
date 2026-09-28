@@ -1,0 +1,91 @@
+<Window x:Class="FoldDesktop.Windows.StackWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="FoldDesktop Stack"
+        WindowStyle="None"
+        AllowsTransparency="True"
+        Background="Transparent"
+        ShowInTaskbar="False"
+        ShowActivated="False"
+        ResizeMode="NoResize"
+        UseLayoutRounding="True"
+        SnapsToDevicePixels="True"
+        FontFamily="Microsoft YaHei UI"
+        FontSize="12"
+        Width="120"
+        Height="132">
+    <Window.ContextMenu>
+        <ContextMenu x:Name="StackMenu"/>
+    </Window.ContextMenu>
+    <Border x:Name="RootBorder"
+            CornerRadius="14"
+            BorderBrush="#99FFFFFF"
+            BorderThickness="1.5"
+            ClipToBounds="True"
+            AllowDrop="True"
+            Cursor="Hand">
+        <Grid x:Name="RootGrid">
+            <!-- 毛玻璃：负外边距让模糊有足够采样边，根 Border 负责裁剪 -->
+            <Grid x:Name="BackdropHost" Margin="-72">
+                <Image x:Name="BackdropImage" Stretch="Fill"/>
+            </Grid>
+            <Border Background="#40000000"/>
+
+            <!-- 收起态：三层扇形真图标 + 标签 -->
+            <Grid x:Name="CollapsedView">
+                <Grid x:Name="FanPlate" Width="76" Height="74"
+                      HorizontalAlignment="Center" VerticalAlignment="Top" Margin="0,16,0,0">
+                    <Image x:Name="FanBack" Width="46" Height="46" Opacity="0.72"
+                           HorizontalAlignment="Right" VerticalAlignment="Top"/>
+                    <Image x:Name="FanMid" Width="53" Height="53" Opacity="0.88"
+                           HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,6,5,0"/>
+                    <Image x:Name="FanFront" Width="60" Height="60"
+                           HorizontalAlignment="Left" VerticalAlignment="Bottom"/>
+                </Grid>
+                <TextBlock x:Name="EmptySign" Text="+" FontSize="44" FontWeight="Light"
+                           Foreground="#66FFFFFF" HorizontalAlignment="Center"
+                           VerticalAlignment="Top" Margin="0,24,0,0" Visibility="Collapsed"/>
+                <StackPanel HorizontalAlignment="Center" VerticalAlignment="Bottom" Margin="6,0,6,10">
+                    <TextBlock x:Name="NameText" Text="堆叠" FontSize="13" FontWeight="SemiBold"
+                               Foreground="White" TextAlignment="Center"
+                               TextTrimming="CharacterEllipsis" MaxWidth="104">
+                        <TextBlock.Effect>
+                            <DropShadowEffect BlurRadius="0" ShadowDepth="1" Opacity="0.85"/>
+                        </TextBlock.Effect>
+                    </TextBlock>
+                    <TextBlock x:Name="CountText" Text="0 项" FontSize="11"
+                               Foreground="#D9FFFFFF" TextAlignment="Center">
+                        <TextBlock.Effect>
+                            <DropShadowEffect BlurRadius="0" ShadowDepth="1" Opacity="0.85"/>
+                        </TextBlock.Effect>
+                    </TextBlock>
+                </StackPanel>
+                <TextBlock x:Name="EmptyHint" Text="拖入图标或右键管理" FontSize="11"
+                           Foreground="#B3FFFFFF" HorizontalAlignment="Center"
+                           VerticalAlignment="Bottom" Margin="0,0,0,10" Visibility="Collapsed"/>
+            </Grid>
+
+            <!-- 展开态：框内网格完整展示成员 -->
+            <Grid x:Name="ExpandedView" Visibility="Collapsed" Margin="14,10,14,14">
+                <DockPanel>
+                    <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Margin="0,0,0,8">
+                        <TextBlock x:Name="ExpandedName" FontSize="14" FontWeight="SemiBold"
+                                   Foreground="White" VerticalAlignment="Center"
+                                   TextTrimming="CharacterEllipsis"/>
+                        <Button x:Name="CollapseButton" Width="30" Height="26" Margin="12,0,0,0"
+                                Background="#33FFFFFF" BorderBrush="#4DFFFFFF" BorderThickness="1"
+                                Cursor="Hand" ToolTip="收起">
+                            <Path Data="M 0,6 L 8,0 L 16,6" Stroke="White" StrokeThickness="2"
+                                  StrokeStartLineCap="Round" StrokeEndLineCap="Round"
+                                  StrokeLineJoin="Round"
+                                  HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                        </Button>
+                    </StackPanel>
+                    <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                        <WrapPanel x:Name="MemberPanel"/>
+                    </ScrollViewer>
+                </DockPanel>
+            </Grid>
+        </Grid>
+    </Border>
+</Window>

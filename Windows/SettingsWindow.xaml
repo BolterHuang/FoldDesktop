@@ -1,0 +1,109 @@
+<Window x:Class="FoldDesktop.Windows.SettingsWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="FoldDesktop 设置" Width="900" Height="640"
+        FontFamily="Microsoft YaHei UI" FontSize="13"
+        WindowStartupLocation="CenterScreen">
+    <TabControl Margin="10">
+        <!-- 堆叠管理 -->
+        <TabItem Header="堆叠管理">
+            <Grid Margin="10">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="260"/>
+                    <ColumnDefinition Width="16"/>
+                    <ColumnDefinition Width="*"/>
+                </Grid.ColumnDefinitions>
+
+                <DockPanel Grid.Column="0">
+                    <StackPanel DockPanel.Dock="Bottom" Orientation="Horizontal" Margin="0,10,0,0">
+                        <Button x:Name="NewStackBtn" Content="新建" Width="76" Height="28"/>
+                        <Button x:Name="RenameStackBtn" Content="重命名" Width="76" Height="28" Margin="8,0,0,0"/>
+                        <Button x:Name="DeleteStackBtn" Content="删除" Width="76" Height="28" Margin="8,0,0,0"/>
+                    </StackPanel>
+                    <TextBlock DockPanel.Dock="Top" Text="我的堆叠" FontWeight="SemiBold" Margin="0,0,0,6"/>
+                    <ListBox x:Name="StackList" SelectionChanged="StackList_SelectionChanged"/>
+                </DockPanel>
+
+                <Grid Grid.Column="2">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="*"/>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="*"/>
+                        <RowDefinition Height="Auto"/>
+                    </Grid.RowDefinitions>
+
+                    <TextBlock Grid.Row="0" x:Name="MemberHeader" Text="成员" FontWeight="SemiBold" Margin="0,0,0,6"/>
+                    <ListBox Grid.Row="1" x:Name="MemberList"/>
+                    <StackPanel Grid.Row="2" Orientation="Horizontal" Margin="0,8,0,14">
+                        <Button x:Name="RemoveMemberBtn" Content="移出选中" Width="90" Height="28"/>
+                        <TextBlock x:Name="MemberHint" Text="移出会把收纳的文件还原到原位置"
+                                   Foreground="#666666" VerticalAlignment="Center" Margin="12,0,0,0"/>
+                    </StackPanel>
+
+                    <Separator Grid.Row="3"/>
+                    <Grid Grid.Row="4" Margin="0,10,0,6">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="Auto"/>
+                        </Grid.ColumnDefinitions>
+                        <TextBox x:Name="SearchBox" Height="28" Padding="4,3"
+                                 VerticalContentAlignment="Center"
+                                 TextChanged="SearchBox_TextChanged"/>
+                        <Button Grid.Column="1" x:Name="BrowseBtn" Content="浏览…" Width="84" Height="28"
+                                Margin="8,0,0,0" Click="BrowseBtn_Click"/>
+                    </Grid>
+                    <ListBox Grid.Row="5" x:Name="AppList" MouseDoubleClick="AppList_MouseDoubleClick"/>
+                    <Button Grid.Row="6" x:Name="AddAppBtn" Content="加入选中堆叠" Width="120" Height="28"
+                            Margin="0,8,0,0" HorizontalAlignment="Left" Click="AddAppBtn_Click"/>
+                </Grid>
+            </Grid>
+        </TabItem>
+
+        <!-- 外观 -->
+        <TabItem Header="外观">
+            <StackPanel Margin="24,20" MaxWidth="560" HorizontalAlignment="Left">
+                <TextBlock Text="高斯模糊度" FontWeight="SemiBold"/>
+                <Grid Margin="0,8,0,0">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="Auto"/>
+                    </Grid.ColumnDefinitions>
+                    <Slider x:Name="BlurSlider" Minimum="0" Maximum="64" TickFrequency="1"
+                            IsSnapToTickEnabled="True" ValueChanged="BlurSlider_ValueChanged"/>
+                    <TextBlock Grid.Column="1" x:Name="BlurValueText" Width="64"
+                               TextAlignment="Right" VerticalAlignment="Center"/>
+                </Grid>
+                <TextBlock Text="描边宽度" FontWeight="SemiBold" Margin="0,24,0,0"/>
+                <Grid Margin="0,8,0,0">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="Auto"/>
+                    </Grid.ColumnDefinitions>
+                    <Slider x:Name="BorderSlider" Minimum="0" Maximum="6" TickFrequency="0.5"
+                            IsSnapToTickEnabled="True" ValueChanged="BorderSlider_ValueChanged"/>
+                    <TextBlock Grid.Column="1" x:Name="BorderValueText" Width="64"
+                               TextAlignment="Right" VerticalAlignment="Center"/>
+                </Grid>
+                <TextBlock Text="修改即时生效，应用于所有堆叠窗口。" Foreground="#666666" Margin="0,24,0,0"/>
+            </StackPanel>
+        </TabItem>
+
+        <!-- 通用 -->
+        <TabItem Header="通用">
+            <StackPanel Margin="24,20" MaxWidth="560" HorizontalAlignment="Left">
+                <CheckBox x:Name="AutostartCheck" Content="开机自动启动"
+                          FontSize="14" Checked="AutostartCheck_Changed" Unchecked="AutostartCheck_Changed"/>
+                <TextBlock Text="退出程序前收纳的桌面文件会保留在受管目录中。"
+                           Foreground="#666666" Margin="0,8,0,0"/>
+                <TextBlock Text="数据与收纳目录：%LOCALAPPDATA%\FoldDesktop" Foreground="#666666" Margin="0,4,0,0"/>
+                <Button x:Name="RestoreAllBtn" Content="还原所有已收纳的桌面文件"
+                        Width="240" Height="32" HorizontalAlignment="Left" Margin="0,24,0,0"
+                        Click="RestoreAllBtn_Click"/>
+                <TextBlock x:Name="RestoreStatus" Foreground="#666666" Margin="0,8,0,0"/>
+            </StackPanel>
+        </TabItem>
+    </TabControl>
+</Window>

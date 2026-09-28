@@ -1,0 +1,27 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <UseWindowsForms>true</UseWindowsForms>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AssemblyName>FoldDesktop</AssemblyName>
+    <RootNamespace>FoldDesktop</RootNamespace>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <Version>0.1.0</Version>
+    <AssemblyTitle>FoldDesktop</AssemblyTitle>
+    <Product>FoldDesktop</Product>
+    <!-- WFAC010：WinForms 建议改用 ApplicationHighDpiMode；本应用 DPI 以 app.manifest 的
+         PerMonitorV2 为准（WPF 主导），保留 manifest 方案。 -->
+    <NoWarn>$(NoWarn);WFAC010</NoWarn>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- 测试项目嵌套在仓库根目录下，不能被主项目默认 glob 吃进去 -->
+    <Compile Remove="FoldDesktop.Tests\**" />
+    <None Remove="FoldDesktop.Tests\**" />
+  </ItemGroup>
+
+</Project>

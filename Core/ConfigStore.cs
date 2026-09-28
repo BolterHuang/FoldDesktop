@@ -1,0 +1,116 @@
+using System.Text.Json;
+using System.Text.Json.Serialization;
+
+namespace FoldDesktop.Core;
+
+public sealed class AppSettings
+{
+    public double BlurRadius { get; set; } = 20;
+    public double BorderWidth { get; set; } = 1.5;
+    public bool Autostart { get; set; }
+}
+
+public sealed class StackMember
+{
+    /// <summary>"moved" = 文件实体已移入 store；"ref" = 仅登记启动路径。</summary>
+    public string Kind { get; set; } = "ref";
+    public string Path { get; set; } = "";
+    public string? OriginalPath { get; set; }
+}
+
+public sealed class StackModel
+{
+    public string Id { get; set; } = Guid.NewGuid().ToString("N");
+    public string Name { get; set; } = "堆叠";
+    /// <summary>物理像素（虚拟屏绝对坐标）。</summary>
+    public double X { get; set; }
+    public double Y { get; set; }
+    public string Monitor { get; set; } = "";
+    public List<StackMember> Members { get; set; } = new();
+}
+
+public static class ConfigStore
+{
+    /// <summary>数据根目录：默认 %LOCALAPPDATA%\FoldDesktop，可用 FOLDDESKTOP_DATA 环境变量覆盖（便携/测试）。</summary>
+    public static string Root =>
+        Environment.GetEnvironmentVariable("FOLDDESKTOP_DATA")
+        ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "FoldDesktop");
+
+    private static readonly string SettingsPath = Path.Combine(Root, "settings.json");
+    private static readonly string StacksPath = Path.Combine(Root, "stacks.json");
+
+    private static readonly JsonSerializerOptions JsonOptions = new()
+    {
+        WriteIndented = true,
+        DefaultIgnoreCondition = JsonIgnoreCondition.Never,
+    };
+
+    public static AppSettings Settings { get; private set; } = new();
+    public static List<StackModel> Stacks { get; } = new();
+
+    /// <summary>配置变更广播（设置页或菜单改动后通知所有堆叠窗口刷新）。</summary>
+    public static event Action? ConfigChanged;
+
+    public static void RaiseChanged() => ConfigChanged?.Invoke();
+
+    public static void Load()
+    {
+        Directory.CreateDirectory(Root);
+        Settings = ReadJson<AppSettings>(SettingsPath) ?? new AppSettings();
+        var stacks = ReadJson<List<StackModel>>(StacksPath);
+        Stacks.Clear();
+        if (stacks != null)
+            Stacks.AddRange(stacks);
+    }
+
+    private static T? ReadJson<T>(string path) where T : class
+    {
+        try
+        {
+            if (!File.Exists(path)) return null;
+            return JsonSerializer.Deserialize<T>(File.ReadAllText(path), JsonOptions);
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    private static void WriteJson<T>(string path, T value)
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        string tmp = path + ".tmp";
+        File.WriteAllText(tmp, JsonSerializer.Serialize(value, JsonOptions));
+        File.Move(tmp, path, overwrite: true);
+    }
+
+    public static void SaveSettings() => WriteJson(SettingsPath, Settings);
+
+    public static void SaveStacks() => WriteJson(StacksPath, Stacks);
+
+    public static StackModel CreateStack(string name, bool physicalCenter)
+    {
+        var stack = new StackModel { Name = name };
+        if (physicalCenter)
+        {
+            var (x, y) = ScreenUtil.PhysicalCenterOfPrimary(cascade: Stacks.Count);
+            stack.X = x;
+            stack.Y = y;
+            stack.Monitor = ScreenUtil.PrimaryDeviceName;
+        }
+        Stacks.Add(stack);
+        RaiseChanged();
+        return stack;
+    }
+
+    public static void DeleteStack(StackModel stack)
+    {
+        StoreManager.RestoreAll(stack);
+        StoreManager.DeleteStackStorage(stack.Id);
+        Stacks.Remove(stack);
+        SaveStacks();
+        RaiseChanged();
+    }
+
+    public static StackModel? FindStack(string id) => Stacks.FirstOrDefault(s => s.Id == id);
+}
