@@ -130,6 +130,28 @@ public partial class StackWindow : Window
                     win.CaptureBackdrop();
                 }
             }));
+
+        ScheduleBackdropRefills(win);
+    }
+
+    /// <summary>
+    /// 冷启动（尤其开机自启）时 DWM/壁纸可能尚未就绪，首拍会截到黑屏或失败且不再重试。
+    /// 1.5s / 4s / 8s 各补拍一次（幂等），等桌面就绪后自动纠正。
+    /// </summary>
+    private static void ScheduleBackdropRefills(StackWindow win)
+    {
+        foreach (var seconds in new[] { 1.5, 4.0, 8.0 })
+        {
+            var timer = new System.Windows.Threading.DispatcherTimer(
+                System.Windows.Threading.DispatcherPriority.Background)
+            { Interval = TimeSpan.FromSeconds(seconds) };
+            timer.Tick += (_, _) =>
+            {
+                timer.Stop();
+                win.CaptureBackdrop();
+            };
+            timer.Start();
+        }
     }
 
     public static void CloseFor(string stackId)
