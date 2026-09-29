@@ -12,8 +12,8 @@
         SnapsToDevicePixels="True"
         FontFamily="Microsoft YaHei UI"
         FontSize="12"
-        Width="120"
-        Height="132">
+        Width="84"
+        Height="96">
     <Window.ContextMenu>
         <ContextMenu x:Name="StackMenu"/>
     </Window.ContextMenu>
@@ -28,36 +28,34 @@
 
             <!-- 收起态：三层扇形真图标 + 标签 -->
             <Grid x:Name="CollapsedView">
-                <Grid x:Name="FanPlate" Width="76" Height="74"
-                      HorizontalAlignment="Center" VerticalAlignment="Top" Margin="0,16,0,0">
-                    <Image x:Name="FanBack" Width="46" Height="46" Opacity="0.72"
+                <Grid x:Name="FanPlate" Width="56" Height="54"
+                      HorizontalAlignment="Center" VerticalAlignment="Top" Margin="0,8,0,0">
+                    <Image x:Name="FanBack" Width="33" Height="33" Opacity="0.72"
                            HorizontalAlignment="Right" VerticalAlignment="Top"/>
-                    <Image x:Name="FanMid" Width="53" Height="53" Opacity="0.88"
-                           HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,6,5,0"/>
-                    <Image x:Name="FanFront" Width="60" Height="60"
+                    <Image x:Name="FanMid" Width="39" Height="39" Opacity="0.88"
+                           HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,4,3,0"/>
+                    <Image x:Name="FanFront" Width="44" Height="44"
                            HorizontalAlignment="Left" VerticalAlignment="Bottom"/>
                 </Grid>
-                <TextBlock x:Name="EmptySign" Text="+" FontSize="44" FontWeight="Light"
+                <TextBlock x:Name="EmptySign" Text="+" FontSize="30" FontWeight="Light"
                            Foreground="#66FFFFFF" HorizontalAlignment="Center"
-                           VerticalAlignment="Top" Margin="0,24,0,0" Visibility="Collapsed"/>
-                <StackPanel HorizontalAlignment="Center" VerticalAlignment="Bottom" Margin="6,0,6,10">
-                    <TextBlock x:Name="NameText" Text="堆叠" FontSize="13" FontWeight="SemiBold"
+                           VerticalAlignment="Top" Margin="0,12,0,0" Visibility="Collapsed"/>
+                <StackPanel HorizontalAlignment="Center" VerticalAlignment="Bottom" Margin="3,0,3,7">
+                    <TextBlock x:Name="NameText" Text="堆叠" FontSize="12" FontWeight="SemiBold"
                                Foreground="White" TextAlignment="Center"
-                               TextTrimming="CharacterEllipsis" MaxWidth="104">
+                               TextTrimming="CharacterEllipsis" MaxWidth="76">
                         <TextBlock.Effect>
                             <DropShadowEffect BlurRadius="0" ShadowDepth="1" Opacity="0.85"/>
                         </TextBlock.Effect>
                     </TextBlock>
-                    <TextBlock x:Name="CountText" Text="0 项" FontSize="11"
-                               Foreground="#D9FFFFFF" TextAlignment="Center">
+                    <TextBlock x:Name="CountText" Text="0 项" FontSize="10"
+                               Foreground="#D9FFFFFF" TextAlignment="Center"
+                               TextTrimming="CharacterEllipsis">
                         <TextBlock.Effect>
                             <DropShadowEffect BlurRadius="0" ShadowDepth="1" Opacity="0.85"/>
                         </TextBlock.Effect>
                     </TextBlock>
                 </StackPanel>
-                <TextBlock x:Name="EmptyHint" Text="拖入图标或右键管理" FontSize="11"
-                           Foreground="#B3FFFFFF" HorizontalAlignment="Center"
-                           VerticalAlignment="Bottom" Margin="0,0,0,10" Visibility="Collapsed"/>
             </Grid>
 
             <!-- 展开态：框内网格完整展示成员 -->

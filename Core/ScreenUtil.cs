@@ -10,9 +10,9 @@ public static class ScreenUtil
     public static (double X, double Y) PhysicalCenterOfPrimary(int cascade)
     {
         var area = Screen.PrimaryScreen?.WorkingArea ?? new System.Drawing.Rectangle(0, 0, 1920, 1080);
-        const double w = 120, h = 140;
-        double x = area.Left + (area.Width - w) / 2 + cascade * 32;
-        double y = area.Top + (area.Height - h) / 2 + cascade * 32;
+        const double w = 84, h = 96;
+        double x = area.Left + (area.Width - w) / 2 + cascade * 48;
+        double y = area.Top + (area.Height - h) / 2 + cascade * 48;
         // 级联出界时回到中心
         if (x + w > area.Right || y + h > area.Bottom)
         {

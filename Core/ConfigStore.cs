@@ -29,6 +29,11 @@ public sealed class StackModel
     public double Y { get; set; }
     public string Monitor { get; set; } = "";
     public List<StackMember> Members { get; set; } = new();
+
+    // 单堆独立外观：null = 跟随全局设置
+    public double? BlurRadius { get; set; }
+    public double? BorderWidth { get; set; }
+    public string? BorderColor { get; set; }
 }
 
 public static class ConfigStore

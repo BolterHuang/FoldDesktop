@@ -81,12 +81,7 @@ public partial class App : Application
         thread.Start();
     }
 
-    private void CreateStack()
-    {
-        var stack = ConfigStore.CreateStack($"堆叠 {ConfigStore.Stacks.Count + 1}", physicalCenter: true);
-        ConfigStore.SaveStacks();
-        StackWindow.ShowFor(stack);
-    }
+    private void CreateStack() => StackWindow.NewStackInteractive();
 
     protected override void OnExit(ExitEventArgs e)
     {

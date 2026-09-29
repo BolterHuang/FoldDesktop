@@ -10,6 +10,7 @@
     <AssemblyName>FoldDesktop</AssemblyName>
     <RootNamespace>FoldDesktop</RootNamespace>
     <ApplicationManifest>app.manifest</ApplicationManifest>
+    <ApplicationIcon>Assets\app.ico</ApplicationIcon>
     <Version>0.1.0</Version>
     <AssemblyTitle>FoldDesktop</AssemblyTitle>
     <Product>FoldDesktop</Product>
@@ -22,6 +23,8 @@
     <!-- 测试项目嵌套在仓库根目录下，不能被主项目默认 glob 吃进去 -->
     <Compile Remove="FoldDesktop.Tests\**" />
     <None Remove="FoldDesktop.Tests\**" />
+    <Resource Include="Assets\app.ico" />
+    <Resource Include="Assets\app256.png" />
   </ItemGroup>
 
 </Project>

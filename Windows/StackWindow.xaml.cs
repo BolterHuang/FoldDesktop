@@ -14,8 +14,8 @@ namespace FoldDesktop.Windows;
 
 public partial class StackWindow : Window
 {
-    private const double CollapsedW = 120;
-    private const double CollapsedH = 132;
+    private const double CollapsedW = 84;
+    private const double CollapsedH = 96;
     private const double DragThresholdPx = 4;
 
     private static readonly Dictionary<string, StackWindow> Instances = new();
@@ -144,8 +144,21 @@ public partial class StackWindow : Window
 
     private void ApplyAppearance()
     {
-        FramePath.StrokeThickness = ConfigStore.Settings.BorderWidth;
-        double radius = ConfigStore.Settings.BlurRadius;
+        // 单堆独立外观优先，null 回落全局
+        double bw = _stack.BorderWidth ?? ConfigStore.Settings.BorderWidth;
+        double radius = _stack.BlurRadius ?? ConfigStore.Settings.BlurRadius;
+        FramePath.StrokeThickness = bw;
+        try
+        {
+            FramePath.Stroke = new SolidColorBrush((System.Windows.Media.Color)
+                System.Windows.Media.ColorConverter.ConvertFromString(
+                    _stack.BorderColor ?? "#99FFFFFF"));
+        }
+        catch
+        {
+            FramePath.Stroke = new SolidColorBrush(
+                System.Windows.Media.Color.FromArgb(0x99, 0xFF, 0xFF, 0xFF));
+        }
         if (radius <= 0)
         {
             BackdropImage.Effect = null;
@@ -186,11 +199,10 @@ public partial class StackWindow : Window
         NameText.Text = _stack.Name;
         ExpandedName.Text = _stack.Name;
         int n = _stack.Members.Count;
-        CountText.Text = $"{n} 项";
-
         bool empty = n == 0;
+        CountText.Text = empty ? "拖入图标" : $"{n} 项";
+
         EmptySign.Visibility = empty ? Visibility.Visible : Visibility.Collapsed;
-        EmptyHint.Visibility = empty && !_expanded ? Visibility.Visible : Visibility.Collapsed;
         FanPlate.Visibility = empty ? Visibility.Collapsed : Visibility.Visible;
 
         FanFront.Source = n > 0 ? IconCache.Get(_stack.Members[0].Path) : null;
@@ -294,7 +306,6 @@ public partial class StackWindow : Window
         _expanded = false;
         ExpandedView.Visibility = Visibility.Collapsed;
         CollapsedView.Visibility = Visibility.Visible;
-        EmptyHint.Visibility = _stack.Members.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
         AnimateSize(CollapsedW, CollapsedH);
     }
 
@@ -352,6 +363,14 @@ public partial class StackWindow : Window
         RootGrid.PreviewMouseMove += (_, e) =>
         {
             if (!_pressed) return;
+            if (Mouse.LeftButton != MouseButtonState.Pressed)
+            {
+                // 捕获丢失等异常路径：按键已松开，收尾（避免窗口跟着悬停鼠标走）
+                _pressed = false;
+                _dragged = false;
+                RootGrid.ReleaseMouseCapture();
+                return;
+            }
             var now = System.Windows.Forms.Cursor.Position;
             if (!_dragged)
             {
@@ -430,15 +449,21 @@ public partial class StackWindow : Window
 
     // ---------- 菜单 ----------
 
+    /// <summary>带命名弹窗的新建堆叠；用户取消返回 null。</summary>
+    internal static StackModel? NewStackInteractive(Window? owner = null)
+    {
+        var name = PromptDialog.Show("新建堆叠", $"堆叠 {ConfigStore.Stacks.Count + 1}", owner);
+        if (string.IsNullOrWhiteSpace(name)) return null;
+        var stack = ConfigStore.CreateStack(name.Trim(), physicalCenter: true);
+        ConfigStore.SaveStacks();
+        ShowFor(stack);
+        return stack;
+    }
+
     private void BuildStackMenu()
     {
         StackMenu.Items.Clear();
-        StackMenu.Items.Add(MakeMenuItem("新建堆叠", (_, _) =>
-        {
-            var stack = ConfigStore.CreateStack($"堆叠 {ConfigStore.Stacks.Count + 1}", physicalCenter: true);
-            ConfigStore.SaveStacks();
-            ShowFor(stack);
-        }));
+        StackMenu.Items.Add(MakeMenuItem("新建堆叠…", (_, _) => NewStackInteractive(this)));
         StackMenu.Items.Add(MakeMenuItem("重命名…", (_, _) =>
         {
             var name = PromptDialog.Show("重命名堆叠", _stack.Name, this);
