@@ -148,7 +148,7 @@ public partial class SettingsWindow : Window
             });
             panel.Children.Add(new TextBlock
             {
-                Text = Path.GetFileNameWithoutExtension(member.Path),
+                Text = VirtualShellItems.MemberDisplayName(member.Path),
                 VerticalAlignment = VerticalAlignment.Center,
                 Foreground = System.Windows.Media.Brushes.White,
             });

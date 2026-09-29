@@ -199,15 +199,25 @@ public partial class StackWindow : Window
         }
         if (radius <= 0)
         {
+            // 模糊 0：清晰截图看起来与透明无异，改为深色实心底（与设置窗同一语言）
             BackdropImage.Effect = null;
-        }
-        else if (BackdropImage.Effect is BlurEffect blur)
-        {
-            blur.Radius = radius;
+            BackdropImage.Visibility = Visibility.Collapsed;
+            Tint.Background = new SolidColorBrush(
+                System.Windows.Media.Color.FromArgb(0xF2, 0x1A, 0x1A, 0x20));
         }
         else
         {
-            BackdropImage.Effect = new BlurEffect { Radius = radius };
+            BackdropImage.Visibility = Visibility.Visible;
+            Tint.Background = new SolidColorBrush(
+                System.Windows.Media.Color.FromArgb(0x40, 0x00, 0x00, 0x00));
+            if (BackdropImage.Effect is BlurEffect blur)
+            {
+                blur.Radius = radius;
+            }
+            else
+            {
+                BackdropImage.Effect = new BlurEffect { Radius = radius };
+            }
         }
     }
 
@@ -279,7 +289,7 @@ public partial class StackWindow : Window
             };
             var name = new TextBlock
             {
-                Text = Path.GetFileNameWithoutExtension(member.Path),
+                Text = VirtualShellItems.MemberDisplayName(member.Path),
                 FontSize = 11,
                 Foreground = Brushes.White,
                 TextAlignment = TextAlignment.Center,
@@ -620,6 +630,8 @@ public partial class StackWindow : Window
     private void CaptureBackdrop()
     {
         if (ActualWidth < 10 || ActualHeight < 10) return;
+        // 无模糊（深色实心底）时不依赖截屏，跳过隐藏/截屏开销
+        if ((_stack.BlurRadius ?? ConfigStore.Settings.BlurRadius) <= 0) return;
         BackdropCapture.Capture(this, BackdropHost, src => BackdropImage.Source = src);
     }
 
@@ -702,15 +714,16 @@ public partial class StackWindow : Window
             ConfigStore.SaveStacks();
             ConfigStore.RaiseChanged();
         }));
-        menu.Items.Add(MakeMenuItem("打开文件所在位置", (_, _) =>
-        {
-            try
+        if (!VirtualShellItems.IsShellPath(member.Path))
+            menu.Items.Add(MakeMenuItem("打开文件所在位置", (_, _) =>
             {
-                Process.Start(new ProcessStartInfo("explorer.exe",
-                    $"/select,\"{member.Path}\"") { UseShellExecute = true });
-            }
-            catch { /* 路径已失效等 */ }
-        }));
+                try
+                {
+                    Process.Start(new ProcessStartInfo("explorer.exe",
+                        $"/select,\"{member.Path}\"") { UseShellExecute = true });
+                }
+                catch { /* 路径已失效等 */ }
+            }));
         menu.IsOpen = true;
     }
 
@@ -718,6 +731,12 @@ public partial class StackWindow : Window
     {
         try
         {
+            if (VirtualShellItems.IsShellPath(member.Path))
+            {
+                var (exe, args) = VirtualShellItems.LaunchCommand(member.Path);
+                Process.Start(new ProcessStartInfo(exe, args) { UseShellExecute = true });
+                return;
+            }
             Process.Start(new ProcessStartInfo(member.Path) { UseShellExecute = true });
         }
         catch (Exception ex)
@@ -733,7 +752,8 @@ public partial class StackWindow : Window
     {
         if (!e.Data.GetDataPresent(DataFormats.FileDrop))
         {
-            e.Effects = DragDropEffects.None;
+            // 系统虚拟项（此电脑/回收站…）：以引用形式接收
+            e.Effects = VirtualShellItems.TryResolve(e.Data, out _) ? DragDropEffects.Copy : DragDropEffects.None;
             e.Handled = true;
             return;
         }
@@ -747,7 +767,19 @@ public partial class StackWindow : Window
 
     private void HandleDrop(object sender, DragEventArgs e)
     {
-        if (!e.Data.GetDataPresent(DataFormats.FileDrop)) return;
+        if (!e.Data.GetDataPresent(DataFormats.FileDrop))
+        {
+            if (VirtualShellItems.TryResolve(e.Data, out var shellPath)
+                && !_stack.Members.Any(m => string.Equals(m.Path, shellPath, StringComparison.OrdinalIgnoreCase)))
+            {
+                _stack.Members.Add(new StackMember { Kind = "ref", Path = shellPath });
+                ConfigStore.SaveStacks();
+                ConfigStore.RaiseChanged();
+            }
+            e.Effects = DragDropEffects.Copy;
+            e.Handled = true;
+            return;
+        }
         var files = (string[])e.Data.GetData(DataFormats.FileDrop)!;
         int moved = 0, referenced = 0;
         var errors = new List<string>();

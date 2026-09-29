@@ -24,7 +24,7 @@
             <Grid x:Name="BackdropHost" Margin="-72">
                 <Image x:Name="BackdropImage" Stretch="Fill"/>
             </Grid>
-            <Border Background="#40000000"/>
+            <Border x:Name="Tint" Background="#40000000"/>
 
             <!-- 收起态：三层扇形真图标 + 标签 -->
             <Grid x:Name="CollapsedView">
