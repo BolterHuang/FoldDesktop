@@ -28,6 +28,7 @@ public partial class StackWindow : Window
     private (int X, int Y) _dragOriginWin;
     private bool _animating;
     private Geometry? _frameGeometry;
+    private (double X, double Y)? _originPos;
 
     private StackWindow(StackModel stack)
     {
@@ -115,6 +116,20 @@ public partial class StackWindow : Window
         RestorePosition(win, stack);
         win.CaptureBackdrop(); // 定位完成后才截背景，否则截的是级联默认位置
         DesktopLayer.Attach(win.GetHandle());
+        // WPF 可能在 Show 后的异步布局里再次挪动窗口（CW_USEDEFAULT 类竞态），
+        // Background 再钉一次原位；有位移则重截背景。
+        win.Dispatcher.BeginInvoke(
+            System.Windows.Threading.DispatcherPriority.Background,
+            new Action(() =>
+            {
+                var r = NativeMethods.GetWindowRectPhysical(win.GetHandle());
+                if (Math.Abs(r.X - stack.X) > 1 || Math.Abs(r.Y - stack.Y) > 1)
+                {
+                    NativeMethods.SetWindowPosPx(win.GetHandle(), stack.X, stack.Y);
+                    win.ClampIntoWorkArea();
+                    win.CaptureBackdrop();
+                }
+            }));
     }
 
     public static void CloseFor(string stackId)
@@ -293,6 +308,10 @@ public partial class StackWindow : Window
     private void Expand()
     {
         _expanded = true;
+        // 记录收起态原位：放在屏幕边缘的堆，展开时会被钳进工作区，
+        // 收起后必须回到这里（否则位置越展越飘）
+        var r = NativeMethods.GetWindowRectPhysical(GetHandle());
+        _originPos = (r.X, r.Y);
         BuildMemberPanel();
         CollapsedView.Visibility = Visibility.Collapsed;
         ExpandedView.Visibility = Visibility.Visible;
@@ -328,6 +347,12 @@ public partial class StackWindow : Window
                 new Action(() =>
                 {
                     SyncHwndSize();
+                    if (!_expanded && _originPos is { } origin)
+                    {
+                        // 收起：回到展开前的桌面原位并写盘（展开期间的钳制位移不入档）
+                        NativeMethods.SetWindowPosPx(GetHandle(), origin.X, origin.Y);
+                        SavePosition();
+                    }
                     CaptureBackdrop();
                     DesktopLayer.Attach(GetHandle());
                 }));
