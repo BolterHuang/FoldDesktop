@@ -17,15 +17,10 @@
     <Window.ContextMenu>
         <ContextMenu x:Name="StackMenu"/>
     </Window.ContextMenu>
-    <Border x:Name="RootBorder"
-            CornerRadius="14"
-            BorderBrush="#99FFFFFF"
-            BorderThickness="1.5"
-            ClipToBounds="True"
-            AllowDrop="True"
-            Cursor="Hand">
-        <Grid x:Name="RootGrid">
-            <!-- 毛玻璃：负外边距让模糊有足够采样边，根 Border 负责裁剪 -->
+    <Grid x:Name="RootGrid" AllowDrop="True" Cursor="Hand">
+        <!-- 内容按超椭圆（iPhone 式 squircle）裁剪；描边走同一几何的 Path -->
+        <Grid x:Name="ClipHost">
+            <!-- 毛玻璃：负外边距让模糊有足够采样边，框架裁剪负责切边 -->
             <Grid x:Name="BackdropHost" Margin="-72">
                 <Image x:Name="BackdropImage" Stretch="Fill"/>
             </Grid>
@@ -87,5 +82,8 @@
                 </DockPanel>
             </Grid>
         </Grid>
-    </Border>
+        <!-- 描边：与裁剪同一超椭圆几何 -->
+        <Path x:Name="FramePath" IsHitTestVisible="False" Stroke="#99FFFFFF"
+              StrokeThickness="1.5" Fill="Transparent"/>
+    </Grid>
 </Window>

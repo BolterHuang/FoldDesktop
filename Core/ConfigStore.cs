@@ -8,6 +8,8 @@ public sealed class AppSettings
     public double BlurRadius { get; set; } = 20;
     public double BorderWidth { get; set; } = 1.5;
     public bool Autostart { get; set; }
+    /// <summary>桌面右键菜单（静态动词）是否注册，默认开。</summary>
+    public bool ShellMenu { get; set; } = true;
 }
 
 public sealed class StackMember

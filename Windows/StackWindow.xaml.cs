@@ -25,7 +25,9 @@ public partial class StackWindow : Window
     private bool _pressed;
     private bool _dragged;
     private System.Drawing.Point _pressScreen;
+    private (int X, int Y) _dragOriginWin;
     private bool _animating;
+    private Geometry? _frameGeometry;
 
     private StackWindow(StackModel stack)
     {
@@ -49,6 +51,7 @@ public partial class StackWindow : Window
                 new IntPtr(ex | NativeMethods.WS_EX_NOACTIVATE));
             HwndSource.FromHwnd(hwnd)?.AddHook(WndProc);
         };
+        SizeChanged += (_, _) => RebuildFrameGeometry();
         Closed += (_, _) =>
         {
             ConfigStore.ConfigChanged -= OnConfigChanged;
@@ -59,7 +62,18 @@ public partial class StackWindow : Window
 
     private const int WM_NCHITTEST = 0x0084;
 
-    /// <summary>圆角矩形之外的透明像素穿透点击（WPF 默认整窗 HTCLIENT 会挡住下层）。</summary>
+    /// <summary>窗格随尺寸变化重建超椭圆裁剪与描边。</summary>
+    private void RebuildFrameGeometry()
+    {
+        double w = ActualWidth, h = ActualHeight;
+        if (w < 1 || h < 1) return;
+        var geom = Superellipse.Create(w, h, Superellipse.RadiusFor(w, h));
+        ClipHost.Clip = geom;
+        FramePath.Data = geom;
+        _frameGeometry = geom;
+    }
+
+    /// <summary>超椭圆轮廓之外的透明像素穿透点击（WPF 默认整窗 HTCLIENT 会挡住下层）。</summary>
     private IntPtr WndProc(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
     {
         if (msg != WM_NCHITTEST) return IntPtr.Zero;
@@ -70,13 +84,13 @@ public partial class StackWindow : Window
         var rect = NativeMethods.GetWindowRectPhysical(hwnd);
         if (rect.W <= 0 || rect.H <= 0 || Width <= 0) return IntPtr.Zero;
 
+        // 物理像素客户区坐标 → WPF DIP（几何按 DIP 构建）
         double scale = rect.W / Width;
-        double r = 14 * scale;
-        double hw = rect.W / 2, hh = rect.H / 2;
-        double qx = Math.Abs(client.X - hw) - (hw - r);
-        double qy = Math.Abs(client.Y - hh) - (hh - r);
-        double dx = Math.Max(qx, 0), dy = Math.Max(qy, 0);
-        if (Math.Sqrt(dx * dx + dy * dy) > r)
+        var dip = new Point(client.X / scale, client.Y / scale);
+        bool inside = _frameGeometry == null
+            ? dip.X >= 0 && dip.Y >= 0 && dip.X <= Width && dip.Y <= Height
+            : _frameGeometry.FillContains(dip);
+        if (!inside)
         {
             handled = true;
             return new IntPtr(-1); // HTTRANSPARENT
@@ -130,7 +144,7 @@ public partial class StackWindow : Window
 
     private void ApplyAppearance()
     {
-        RootBorder.BorderThickness = new Thickness(ConfigStore.Settings.BorderWidth);
+        FramePath.StrokeThickness = ConfigStore.Settings.BorderWidth;
         double radius = ConfigStore.Settings.BlurRadius;
         if (radius <= 0)
         {
@@ -315,8 +329,8 @@ public partial class StackWindow : Window
 
     private void HookEvents()
     {
-        RootBorder.DragOver += HandleDragOver;
-        RootBorder.Drop += HandleDrop;
+        RootGrid.DragOver += HandleDragOver;
+        RootGrid.Drop += HandleDrop;
         CollapseButton.Click += (_, _) =>
         {
             if (!_animating) Collapse();
@@ -330,21 +344,25 @@ public partial class StackWindow : Window
             _pressed = true;
             _dragged = false;
             _pressScreen = System.Windows.Forms.Cursor.Position;
+            var rect = NativeMethods.GetWindowRectPhysical(GetHandle());
+            _dragOriginWin = ((int)rect.X, (int)rect.Y);
             RootGrid.CaptureMouse();
         };
 
         RootGrid.PreviewMouseMove += (_, e) =>
         {
-            if (!_pressed || _dragged) return;
+            if (!_pressed) return;
             var now = System.Windows.Forms.Cursor.Position;
+            if (!_dragged)
+            {
+                double dx0 = now.X - _pressScreen.X, dy0 = now.Y - _pressScreen.Y;
+                if (Math.Sqrt(dx0 * dx0 + dy0 * dy0) <= DragThresholdPx) return;
+                _dragged = true;
+            }
+            // 手动跟手拖动：不用 WPF DragMove（它走 WM_NCLBUTTONDOWN/HTCAPTION 系统循环，
+            // 在 WS_EX_NOACTIVATE + 无边框窗口上不可靠）。SetWindowPosPx 不改 z 序不抢激活。
             double dx = now.X - _pressScreen.X, dy = now.Y - _pressScreen.Y;
-            if (Math.Sqrt(dx * dx + dy * dy) <= DragThresholdPx) return;
-            _dragged = true;
-            try { DragMove(); } catch { /* 按钮已释放等边界 */ }
-            _pressed = false;
-            _dragged = false;
-            SavePosition();
-            CaptureBackdrop();
+            NativeMethods.SetWindowPosPx(GetHandle(), _dragOriginWin.X + dx, _dragOriginWin.Y + dy);
         };
 
         RootGrid.PreviewMouseLeftButtonUp += (_, e) =>
@@ -354,11 +372,21 @@ public partial class StackWindow : Window
                 _pressed = false;
                 return;
             }
-            bool shouldToggle = _pressed && !_dragged;
+            bool wasDrag = _pressed && _dragged;
+            bool wasClick = _pressed && !_dragged;
             _pressed = false;
+            _dragged = false;
             RootGrid.ReleaseMouseCapture();
-            if (shouldToggle)
+            if (wasDrag)
+            {
+                ClampIntoWorkArea();
+                SavePosition();
+                CaptureBackdrop();
+            }
+            else if (wasClick)
+            {
                 ToggleExpand();
+            }
         };
     }
 
@@ -396,48 +424,8 @@ public partial class StackWindow : Window
 
     private void CaptureBackdrop()
     {
-        try
-        {
-            if (ActualWidth < 10 || ActualHeight < 10) return;
-            IntPtr hwnd = GetHandle();
-            // 先隐藏自己再等一帧合成：否则截到的是窗口自身的像素，
-            // 每次重截都会把半透明叠加再叠一层，背景越来越黑（反馈回路）
-            NativeMethods.HideForCapture(hwnd);
-            NativeMethods.FlushComposition();
-            try
-            {
-                Point origin = BackdropHost.PointToScreen(new Point(0, 0));
-                Point far = BackdropHost.PointToScreen(
-                    new Point(BackdropHost.ActualWidth, BackdropHost.ActualHeight));
-                int x = (int)origin.X, y = (int)origin.Y;
-                int w = (int)Math.Ceiling(far.X - origin.X);
-                int h = (int)Math.Ceiling(far.Y - origin.Y);
-                if (w > 0 && h > 0)
-                {
-                    using var bmp = new System.Drawing.Bitmap(w, h);
-                    using (var g = System.Drawing.Graphics.FromImage(bmp))
-                        g.CopyFromScreen(x, y, 0, 0, new System.Drawing.Size(w, h));
-
-                    using var ms = new MemoryStream();
-                    bmp.Save(ms, System.Drawing.Imaging.ImageFormat.Png);
-                    ms.Position = 0;
-                    var src = System.Windows.Media.Imaging.BitmapFrame.Create(
-                        ms, System.Windows.Media.Imaging.BitmapCreateOptions.None,
-                        System.Windows.Media.Imaging.BitmapCacheOption.OnLoad);
-                    src.Freeze();
-                    BackdropImage.Source = src;
-                }
-            }
-            finally
-            {
-                NativeMethods.ShowAfterCapture(hwnd);
-            }
-        }
-        catch
-        {
-            // 桌面不可见（锁定/切换中）等：保留上一帧
-            try { NativeMethods.ShowAfterCapture(GetHandle()); } catch { }
-        }
+        if (ActualWidth < 10 || ActualHeight < 10) return;
+        BackdropCapture.Capture(this, BackdropHost, src => BackdropImage.Source = src);
     }
 
     // ---------- 菜单 ----------

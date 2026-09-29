@@ -1,6 +1,7 @@
 using System.IO;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Input;
 using FoldDesktop.Core;
 using Microsoft.Win32;
 
@@ -22,16 +23,23 @@ public partial class SettingsWindow : Window
         BlurValueText.Text = $"{BlurSlider.Value:0} px";
         BorderValueText.Text = $"{BorderSlider.Value:0.#} px";
         AutostartCheck.IsChecked = IsAutostartEnabled();
+        ShellMenuCheck.IsChecked = ConfigStore.Settings.ShellMenu;
         _loadingUi = false;
-
-        NewStackBtn.Click += (_, _) => OnNewStack();
-        RenameStackBtn.Click += (_, _) => OnRenameStack();
-        DeleteStackBtn.Click += (_, _) => OnDeleteStack();
 
         _allApps = AppScanner.Scan();
         RefreshStackList();
         RefreshAppList();
 
+        SizeChanged += (_, _) => RebuildFrameGeometry();
+        Loaded += (_, _) =>
+        {
+            RebuildFrameGeometry();
+            // WPF CenterScreen 在 PMv2+透明窗上有 DPI 偏差：用物理像素自己居中
+            var hwnd = new System.Windows.Interop.WindowInteropHelper(this).Handle;
+            var rect = NativeMethods.GetWindowRectPhysical(hwnd);
+            var (x, y) = ScreenUtil.CenterInPrimaryPx(rect.W, rect.H);
+            NativeMethods.SetWindowPosPx(hwnd, x, y);
+        };
         ConfigStore.ConfigChanged += OnConfigChanged;
         Closed += (_, _) =>
         {
@@ -50,11 +58,46 @@ public partial class SettingsWindow : Window
         else
         {
             _instance.Activate();
-            _instance.WindowState = WindowState.Normal;
+            if (_instance.WindowState == WindowState.Minimized)
+                _instance.WindowState = WindowState.Normal;
         }
     }
 
     private void OnConfigChanged() => Dispatcher.BeginInvoke(RefreshStackList);
+
+    // ---------- chrome ----------
+
+    private void RebuildFrameGeometry()
+    {
+        if (ActualWidth < 1 || ActualHeight < 1) return;
+        var geom = Superellipse.Create(ActualWidth, ActualHeight, 16);
+        ClipHost.Clip = geom;
+        FramePath.Data = geom;
+    }
+
+    private void Titlebar_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
+    {
+        try
+        {
+            DragMove();
+        }
+        catch
+        {
+            // 鼠标键已释放等边界
+        }
+    }
+
+    private void MinBtn_Click(object sender, RoutedEventArgs e) => WindowState = WindowState.Minimized;
+
+    private void CloseBtn_Click(object sender, RoutedEventArgs e) => Close();
+
+    private void Nav_Checked(object sender, RoutedEventArgs e)
+    {
+        if (PageStacks == null) return; // InitializeComponent 过程中的早期事件
+        PageStacks.Visibility = NavStacks.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
+        PageAppearance.Visibility = NavAppearance.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
+        PageGeneral.Visibility = NavGeneral.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
+    }
 
     // ---------- 堆叠列表 ----------
 
@@ -94,12 +137,13 @@ public partial class SettingsWindow : Window
             {
                 Text = Path.GetFileNameWithoutExtension(member.Path),
                 VerticalAlignment = VerticalAlignment.Center,
+                Foreground = System.Windows.Media.Brushes.White,
             });
             panel.Children.Add(new TextBlock
             {
                 Text = member.Kind == "moved" ? "（已收纳）" : "（引用）",
                 Foreground = new System.Windows.Media.SolidColorBrush(
-                    System.Windows.Media.Colors.Gray),
+                    System.Windows.Media.Color.FromArgb(0x99, 0x9E, 0x9E, 0xA3)),
                 VerticalAlignment = VerticalAlignment.Center,
                 Margin = new Thickness(8, 0, 0, 0),
             });
@@ -110,6 +154,12 @@ public partial class SettingsWindow : Window
 
     private void StackList_SelectionChanged(object sender, SelectionChangedEventArgs e)
         => RefreshMemberList();
+
+    private void NewStackBtn_Click(object sender, RoutedEventArgs e) => OnNewStack();
+
+    private void RenameStackBtn_Click(object sender, RoutedEventArgs e) => OnRenameStack();
+
+    private void DeleteStackBtn_Click(object sender, RoutedEventArgs e) => OnDeleteStack();
 
     private void OnNewStack()
     {
@@ -206,7 +256,7 @@ public partial class SettingsWindow : Window
         AddToSelectedStack(dlg.FileName);
     }
 
-    private void AppList_MouseDoubleClick(object sender, System.Windows.Input.MouseButtonEventArgs e)
+    private void AppList_MouseDoubleClick(object sender, MouseButtonEventArgs e)
     {
         if (AppList.SelectedItem is ScannedApp app)
             AddToSelectedStack(app.Path);
@@ -300,7 +350,7 @@ public partial class SettingsWindow : Window
             {
                 string exe = Environment.ProcessPath ?? "";
                 if (exe.Length > 0)
-                    key.SetValue("FoldDesktop", $"\"{exe}\"");
+                    key.SetValue("FoldDesktop", $"\"{exe}\" --silent");
             }
             else
             {
@@ -312,6 +362,22 @@ public partial class SettingsWindow : Window
         catch (Exception ex)
         {
             MessageBox.Show(this, $"设置开机自启失败：{ex.Message}", "FoldDesktop",
+                MessageBoxButton.OK, MessageBoxImage.Warning);
+        }
+    }
+
+    private void ShellMenuCheck_Changed(object sender, RoutedEventArgs e)
+    {
+        if (_loadingUi) return;
+        ConfigStore.Settings.ShellMenu = ShellMenuCheck.IsChecked == true;
+        ConfigStore.SaveSettings();
+        try
+        {
+            ShellMenu.Apply(ConfigStore.Settings.ShellMenu);
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(this, $"设置右键菜单失败：{ex.Message}", "FoldDesktop",
                 MessageBoxButton.OK, MessageBoxImage.Warning);
         }
     }

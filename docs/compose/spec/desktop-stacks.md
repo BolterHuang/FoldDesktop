@@ -1,9 +1,9 @@
 ---
 feature: desktop-stacks
-status: delivered
+status: in-progress
 updated: 2026-09-28
 branch: feature/desktop-stacks
-commits: 64242af..d194ed2
+commits: 64242af..d194ed2 # 修订交付前为上一区间；修订完成后更新
 ---
 
 # FoldDesktop 桌面堆叠整理
@@ -40,9 +40,18 @@ Windows 桌面图标只能平铺，无法按用途分类收纳。MacDesk 的自�
 
 - 单进程 WPF 应用 `FoldDesktop`（`net8.0-windows`、`UseWPF`、`app.manifest` 声明 PerMonitorV2 DPI）。
 - **每堆叠 = 一个独立无边框分层窗口**（`WindowStyle=None`、`AllowsTransparency=true`），窗口即堆叠框本体；不设全屏覆盖窗口，框外区域天然不拦截鼠标。窗口带 `WS_EX_NOACTIVATE`：点击/右键/拖放都不会激活窗口，从而不会被系统抬到普通窗口之上。
-- 命名互斥量单实例；第二实例启动即退出。
-- 托盘图标常驻（Windows Forms `NotifyIcon`），托盘菜单：`新建堆叠` / `设置` / `退出`。
+- 命名互斥量单实例；第二实例不写任何配置，改为通过命名事件把请求转发给主实例后退出（`FoldDesktop.IPC.OpenSettings` / `FoldDesktop.IPC.NewStack`）。
+- **启动行为**：无参数启动 → 展示堆叠并**打开设置窗口**；`--silent`（开机自启写入的参数）→ 仅驻留托盘与堆叠；`--new-stack` → 新建一个堆叠。
+- 托盘图标常驻（Windows Forms `NotifyIcon`），托盘菜单：`新建堆叠` / `设置` / `退出`；退出用 WPF `Application.Shutdown`。
 - 界面语言：简体中文。
+
+### 桌面右键菜单（静态动词）
+
+- 通过 **HKCU 注册表静态动词**在桌面/文件夹空白处右键菜单注册两项（无需管理员、不写 HKCR 全局）：
+  - `Directory\Background\shell\FoldDesktopNewStack` → 「新建堆叠」，命令 `"exe" --new-stack`，带图标。
+  - `Directory\Background\shell\FoldDesktopSettings` → 「FoldDesktop 设置」，命令 `"exe"`。
+- **不安装 COM shell 扩展**（避免 explorer 崩溃面与子菜单复杂度；Win11 现代菜单的子菜单形态超出静态动词能力，入口出现在经典菜单/「显示更多选项」）。
+- 注册为**默认开启**（首启自动注册）；设置 → 通用 提供「桌面右键菜单」开关，关闭即删除两个键。
 
 ### 窗口层级（桌面定位）
 
@@ -62,7 +71,8 @@ Windows 桌面图标只能平铺，无法按用途分类收纳。MacDesk 的自�
 
 ### 堆叠窗口视觉
 
-- **收起态**：圆角矩形（半径 14px）。背景 = 对窗口背后屏幕区域截屏 + 高斯模糊（半径 = `settings.blurRadius`）+ 半透明黑叠加（`#40000000`）；描边 = `borderWidth` 宽、颜色固定 `#99FFFFFF`。内容为 MacDesk 式三层扇形真图标（前/中/后尺寸 60/53/46 相对缩放，后两层向右上偏移），下方标签两行：堆叠名 + `N 项`。空堆叠显示 `+` 占位与「拖入图标或右键管理」提示。
+- **圆角（iPhone 式）**：框体轮廓不再是圆形 CornerRadius，而是**超椭圆 squircle**（n=5，直边+连续曲率转角），半径 `r = clamp(min(w,h) × 0.22, 14, 48)`（收起态 ≈26px，接近 iOS 图标 22.37% 比例）。内容裁剪与描边共用同一 Path 几何，尺寸变化（展开/收起）时重建；`WM_NCHITTEST` 的圆角外穿透判定改用同一几何的 `FillContains`。
+- **收起态**：背景 = 对窗口背后屏幕区域截屏 + 高斯模糊（半径 = `settings.blurRadius`）+ 半透明黑叠加（`#40000000`）；描边 = `borderWidth` 宽、颜色固定 `#99FFFFFF`。内容为 MacDesk 式三层扇形真图标（前/中/后尺寸 60/53/46 相对缩放，后两层向右上偏移），下方标签两行：堆叠名 + `N 项`。空堆叠显示 `+` 占位与「拖入图标或右键管理」提示。
 - **展开态**：框体平滑放大（200ms ease-out）到包住成员网格（每行最多 4 列，图标 48px + 单行截断名），成员在框内网格完整展示；左上/右上提供收起 chevron，再次单击框体空白处也收起。背景模糊随尺寸更新：动画结束时重新截屏模糊，动画中复用拉伸快照。
 - 图标提取：`SHGetFileInfoW` → `HICON` → `BitmapSource`，按路径缓存。
 
@@ -75,10 +85,11 @@ Windows 桌面图标只能平铺，无法按用途分类收纳。MacDesk 的自�
 - **右键成员**（展开态）菜单：`打开` / `移出堆叠`（`moved`→按 `originalPath` 还原；`ref`→仅移除登记）/ `打开文件所在位置`。
 - **拖入**：堆叠窗口 `AllowDrop`，接受 `CF_HDROP`。逐个文件：位于当前用户桌面目录 → `moved` 语义（移入 store，桌面图标随之消失）；否则 → `ref` 语义。已存在的路径去重跳过。移动失败先回退「复制+删除」，仍失败则弹错误框且不登记。
 - **移动持久化**：拖动结束写 `stacks.json`（物理坐标 + 归属 monitor）；`monitor` 为空（新建/导入）则放主屏中心，其余按存档恢复并以物理像素 clamp 进最近显示器工作区。
-- **设置窗口**（独立 WPF 窗口，关闭=隐藏不退出）：
+- **设置窗口**（独立 WPF 窗口，关闭 = 关闭；再次启动 exe 重新打开；自绘 chrome）：
+  - **视觉（现代化设计）**：`WindowStyle=None` + `AllowsTransparency`，squircle 圆角窗框；**纯色深色背景 `#1B1B21`（不透明，保证可读性，不做背景模糊）**；配色：面板卡片 `#26262F`、侧栏 `#131318`、正文 `#F5F5F7`、次要 `#9E9EA3`、强调 `#0A84FF`；左侧 220px 侧边导航（Segoe MDL2 图标 + 文字，选中态高亮指示），右侧内容区卡片化；标题栏自绘（可拖动 + 最小化/关闭）；控件（按钮/列表/滑块/复选框/输入框）出模板配深色与强调色。
   - `堆叠管理`：堆叠列表（新建/重命名/删除；删除前确认并还原全部 `moved` 成员，还原失败不删 store 并提示留存路径）；选中堆叠的成员列表（移出选中）；`添加应用` = 扫描列表（用户/公共开始菜单 + 桌面的 `.lnk/.exe`，带搜索框，**选中后双击或点「加入选中堆叠」**）+ `浏览…`（选 `.lnk`/`.exe`）。桌面目录内被选中的文件按 `moved` 语义处理，其余按 `ref`。
   - `外观`：模糊度滑块（0–64）、描边宽度滑块（0–6），变更即时应用到所有堆叠窗口。
-  - `通用`：开机自启（`HKCU\…\CurrentVersion\Run`）；`还原所有已收纳的桌面文件` 按钮。
+  - `通用`：**开机自启**（`HKCU\…\CurrentVersion\Run`，值带 `--silent`，登录不弹设置窗）；**桌面右键菜单**开关；`还原所有已收纳的桌面文件` 按钮。
 - 配置变更经 `ConfigStore` 事件广播，堆叠窗口实时刷新。
 
 ### 错误与边界
@@ -114,3 +125,9 @@ Windows 桌面图标只能平铺，无法按用途分类收纳。MacDesk 的自�
 - [x] T9: 边界打磨：跨盘回退、缺失显示器 clamp、空堆叠视觉、占用冲突提示 — acceptance: 各边界行为符合 S2 错误与边界 (covers: S2 错误与边界; depends: T8)
 
 注：T3–T5、T7、T8 中依赖真实 GUI 交互的观感项（动画流畅度、真实拖放手感、菜单点击）已通过代码审查与本机冒烟覆盖实现正确性，体感清单见 Report「未自动化项」。
+
+### 修订 2026-09-28（用户验收反馈）
+
+- [ ] T10: 桌面右键菜单静态动词 + 启动参数（默认开设置 / `--silent` / `--new-stack`）+ 单实例命名事件 IPC + 设置页开关 — acceptance: 注册表两键正确写出/删除；再次双击 exe 已在运行时设置窗弹出；autostart 值含 `--silent`；单测/冒烟覆盖参数分发 (covers: S2 桌面右键菜单/启动行为)
+- [ ] T11: 设置窗口现代化重设计（自绘 chrome + squircle 框 + 桌面模糊背景 + 侧边导航 + 控件模板） — acceptance: 打开设置可见深色玻璃拟态布局、侧边三页可切换、标题栏可拖动、各页控件风格统一 (covers: S2 设置窗口; depends: T10)
+- [ ] T12: 堆叠框超椭圆大圆角（n=5，r=clamp(min×0.22,14,48)） — acceptance: 收起/展开轮廓为 iPhone 式 squircle；穿透判定与轮廓一致；视觉验收 (covers: S2 堆叠窗口视觉; depends: T10)

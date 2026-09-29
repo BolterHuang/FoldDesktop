@@ -22,6 +22,15 @@ public static class ScreenUtil
         return (x, y);
     }
 
+    /// <summary>把指定物理尺寸的窗口居中到主屏工作区（绕开 WPF CenterScreen 的 DPI 偏差）。</summary>
+    public static (double X, double Y) CenterInPrimaryPx(double physW, double physH)
+    {
+        var area = Screen.PrimaryScreen?.WorkingArea ?? new System.Drawing.Rectangle(0, 0, 1920, 1080);
+        double x = area.Left + (area.Width - physW) / 2;
+        double y = area.Top + (area.Height - physH) / 2;
+        return (x, y);
+    }
+
     /// <summary>把物理坐标窗口夹进最近显示器的工作区；返回修正后的左上角。</summary>
     public static (double X, double Y) ClampToWorkArea(double physX, double physY, double w, double h)
     {
