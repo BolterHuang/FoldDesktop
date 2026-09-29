@@ -128,6 +128,11 @@ Windows 桌面图标只能平铺，无法按用途分类收纳。MacDesk 的自�
 
 ### 修订 2026-09-28（用户验收反馈）
 
-- [ ] T10: 桌面右键菜单静态动词 + 启动参数（默认开设置 / `--silent` / `--new-stack`）+ 单实例命名事件 IPC + 设置页开关 — acceptance: 注册表两键正确写出/删除；再次双击 exe 已在运行时设置窗弹出；autostart 值含 `--silent`；单测/冒烟覆盖参数分发 (covers: S2 桌面右键菜单/启动行为)
-- [ ] T11: 设置窗口现代化重设计（自绘 chrome + squircle 框 + 桌面模糊背景 + 侧边导航 + 控件模板） — acceptance: 打开设置可见深色玻璃拟态布局、侧边三页可切换、标题栏可拖动、各页控件风格统一 (covers: S2 设置窗口; depends: T10)
-- [ ] T12: 堆叠框超椭圆大圆角（n=5，r=clamp(min×0.22,14,48)） — acceptance: 收起/展开轮廓为 iPhone 式 squircle；穿透判定与轮廓一致；视觉验收 (covers: S2 堆叠窗口视觉; depends: T10)
+- [x] T10: 桌面右键菜单静态动词 + 启动参数（默认开设置 / `--silent` / `--new-stack`）+ 单实例命名事件 IPC + 设置页开关 — acceptance: 注册表两键正确写出/删除；再次双击 exe 已在运行时设置窗弹出；autostart 值含 `--silent`；单测/冒烟覆盖参数分发 (covers: S2 桌面右键菜单/启动行为)
+- [x] T11: 设置窗口现代化重设计（自绘 chrome + squircle 框 + 纯色深色背景 + 侧边导航 + 控件模板） — acceptance: 打开设置可见深色布局、侧边三页可切换、标题栏可拖动、各页控件风格统一 (covers: S2 设置窗口; depends: T10)
+- [x] T12: 堆叠框超椭圆大圆角（n=5，r=clamp(min×0.22,14,48)） — acceptance: 收起/展开轮廓为 iPhone 式 squircle；穿透判定与轮廓一致 (covers: S2 堆叠窗口视觉; depends: T10)
+
+### 修订 2026-09-29（用户验收反馈第二批）
+
+- [x] T13: 堆叠拖动失效修复 — acceptance: 拖动改为手动 SetWindowPos 跟手（不依赖 DragMove，规避 WS_EX_NOACTIVATE 下系统标题栏循环失效），阈值/持久化/回落不变 (covers: S2 交互契约)
+- [x] T14: 设置窗去模糊改纯色 — acceptance: 背景 #1B1B21 不透明，可读性达标；居中用物理像素受控验证 4s/12s 稳定 (covers: S2 设置窗口视觉)
