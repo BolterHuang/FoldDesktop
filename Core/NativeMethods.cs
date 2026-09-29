@@ -51,6 +51,7 @@ public static class NativeMethods
     public const int WS_EX_NOACTIVATE = 0x08000000;
 
     private const uint SWP_NOSIZE = 0x0001;
+    private const uint SWP_NOMOVE = 0x0002;
     private const uint SWP_NOZORDER = 0x0004;
     private const uint SWP_NOACTIVATE = 0x0010;
 
@@ -66,6 +67,13 @@ public static class NativeMethods
     {
         SetWindowPos(hwnd, IntPtr.Zero, (int)Math.Round(x), (int)Math.Round(y), 0, 0,
             SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+    }
+
+    /// <summary>按物理像素设置窗口尺寸（保持位置与 z 序）。</summary>
+    public static void SetWindowSizePx(IntPtr hwnd, double w, double h)
+    {
+        SetWindowPos(hwnd, IntPtr.Zero, 0, 0, (int)Math.Round(w), (int)Math.Round(h),
+            SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
     }
 
     public static void HideForCapture(IntPtr hwnd) => ShowWindow(hwnd, SW_HIDE);

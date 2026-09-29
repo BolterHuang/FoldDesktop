@@ -321,8 +321,16 @@ public partial class StackWindow : Window
         {
             _animating = false;
             ClampIntoWorkArea();
-            CaptureBackdrop();
-            DesktopLayer.Attach(GetHandle());
+            // 同帧内 hide/截屏/show 会把「尚未落到 HWND 的最终尺寸」盖回旧值
+            // （表现为收起后框体高度卡在展开值）。延后一帧，让 WPF 先下发最终尺寸。
+            Dispatcher.BeginInvoke(
+                System.Windows.Threading.DispatcherPriority.Background,
+                new Action(() =>
+                {
+                    SyncHwndSize();
+                    CaptureBackdrop();
+                    DesktopLayer.Attach(GetHandle());
+                }));
         };
         BeginAnimation(WidthProperty, animW);
         BeginAnimation(HeightProperty, animH);
@@ -334,6 +342,19 @@ public partial class StackWindow : Window
         var (x, y) = ScreenUtil.ClampToWorkArea(rect.X, rect.Y, rect.W, rect.H);
         if (Math.Abs(x - rect.X) > 1 || Math.Abs(y - rect.Y) > 1)
             NativeMethods.SetWindowPosPx(GetHandle(), x, y);
+    }
+
+    /// <summary>
+    /// 动画收尾强制对齐：最后一帧的 HWND resize 偶发丢失（WPF 属性已到目标值、
+    /// 系统窗口尺寸却停在旧值，表现为收起后框体变长）。以宽度推 DPI 后显式设尺寸。
+    /// </summary>
+    private void SyncHwndSize()
+    {
+        if (Width <= 0 || Height <= 0) return;
+        var rect = NativeMethods.GetWindowRectPhysical(GetHandle());
+        if (rect.W <= 0) return;
+        double scale = rect.W / Width;
+        NativeMethods.SetWindowSizePx(GetHandle(), Width * scale, Height * scale);
     }
 
     // ---------- 鼠标：单击展开 / 拖动移动 ----------
