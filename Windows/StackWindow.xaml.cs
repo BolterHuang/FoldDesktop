@@ -199,10 +199,13 @@ public partial class StackWindow : Window
         }
         if (radius <= 0)
         {
-            // 模糊 0：完全透明——框内直接透视桌面，无截图、无遮罩
+            // 模糊 0：近隐形底——alpha=1 肉眼不可见（满足“完全透明、无黑罩”），
+            // 但系统对分层窗口 alpha=0 的像素会直接穿透给下层窗口（点击被桌面吃掉），
+            // alpha=1 保证 hit-test 命中本窗、点击事件进 WPF。
             BackdropImage.Effect = null;
             BackdropImage.Visibility = Visibility.Collapsed;
-            Tint.Background = Brushes.Transparent;
+            Tint.Background = new SolidColorBrush(
+                System.Windows.Media.Color.FromArgb(0x01, 0x00, 0x00, 0x00));
         }
         else
         {
@@ -303,7 +306,9 @@ public partial class StackWindow : Window
 
             item.MouseLeftButtonUp += (_, e) =>
             {
-                if (e.ClickCount == 2)
+                // 单击即打开（设计初衷：点击图标=启动）。
+                // 双击时第一次 Up 的 ClickCount=1 已启动，第二次 Up(=2) 忽略——不会重复启动。
+                if (e.ClickCount == 1)
                 {
                     e.Handled = true;
                     Launch(member);
@@ -470,7 +475,7 @@ public partial class StackWindow : Window
 
         RootGrid.PreviewMouseLeftButtonDown += (_, e) =>
         {
-            if (_animating) { e.Handled = true; return; }
+                if (_animating) { e.Handled = true; return; }
             if (FindAncestor<Button>(e.OriginalSource as DependencyObject) != null) return;
             if (FindMember(e.OriginalSource as DependencyObject) != null) return;
             _pressed = true;
@@ -725,6 +730,7 @@ public partial class StackWindow : Window
             }));
         menu.IsOpen = true;
     }
+
 
     private static void Launch(StackMember member)
     {
