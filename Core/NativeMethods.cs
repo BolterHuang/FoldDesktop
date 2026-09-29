@@ -49,6 +49,7 @@ public static class NativeMethods
     public const int SW_SHOWNOACTIVATE = 4;
     public const int GWL_EXSTYLE = -20;
     public const int WS_EX_NOACTIVATE = 0x08000000;
+    public const long WS_EX_TOPMOST = 0x00000008;
 
     private const uint SWP_NOSIZE = 0x0001;
     private const uint SWP_NOMOVE = 0x0002;
@@ -75,6 +76,20 @@ public static class NativeMethods
         SetWindowPos(hwnd, IntPtr.Zero, 0, 0, (int)Math.Round(w), (int)Math.Round(h),
             SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
     }
+
+    private static readonly IntPtr HWND_TOPMOST = new(-1);
+    private static readonly IntPtr HWND_NOTOPMOST = new(-2);
+
+    /// <summary>置顶/取消置顶（不改位置尺寸、不激活）。</summary>
+    public static void SetWindowTopmost(IntPtr hwnd, bool topmost)
+    {
+        SetWindowPos(hwnd, topmost ? HWND_TOPMOST : HWND_NOTOPMOST, 0, 0, 0, 0,
+            SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+    }
+
+    /// <summary>当前是否 TOPMOST 窗口。</summary>
+    public static bool IsTopmost(IntPtr hwnd) =>
+        (GetWindowLongEx(hwnd, GWL_EXSTYLE).ToInt64() & WS_EX_TOPMOST) != 0;
 
     public static void HideForCapture(IntPtr hwnd) => ShowWindow(hwnd, SW_HIDE);
 

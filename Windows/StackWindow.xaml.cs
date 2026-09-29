@@ -330,6 +330,8 @@ public partial class StackWindow : Window
     private void Expand()
     {
         _expanded = true;
+        // 展开即置顶：旁边的堆/普通窗口都不再压住展开内容与操作（收起时 Attach 回桌面层并自动降级）
+        NativeMethods.SetWindowTopmost(GetHandle(), true);
         // 记录收起态原位：放在屏幕边缘的堆，展开时会被钳进工作区，
         // 收起后必须回到这里（否则位置越展越飘）
         var r = NativeMethods.GetWindowRectPhysical(GetHandle());
@@ -411,7 +413,10 @@ public partial class StackWindow : Window
                     if (targetPos is { } t2)
                         NativeMethods.SetWindowPosPx(GetHandle(), t2.X, t2.Y);
                     CaptureBackdrop();
-                    DesktopLayer.Attach(GetHandle());
+                    // 收起：Attach 回桌面层级（插到图标层上方会同时清除 TOPMOST）；
+                    // 展开：保持置顶，不拉回桌面层
+                    if (!_expanded)
+                        DesktopLayer.Attach(GetHandle());
                 }));
         };
 
