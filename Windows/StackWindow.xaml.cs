@@ -338,7 +338,9 @@ public partial class StackWindow : Window
         CollapsedView.Visibility = Visibility.Collapsed;
         ExpandedView.Visibility = Visibility.Visible;
         var (w, h) = ExpandedSize();
-        AnimateSize(w, h);
+        // 贴底向上翻、贴右向左翻：展开目标位必须让整个展开态落在工作区内
+        var target = ComputeExpandedPos(r, w, h);
+        AnimateSize(w, h, target);
     }
 
     private void Collapse()
@@ -347,10 +349,26 @@ public partial class StackWindow : Window
         _expanded = false;
         ExpandedView.Visibility = Visibility.Collapsed;
         CollapsedView.Visibility = Visibility.Visible;
-        AnimateSize(CollapsedW, CollapsedH);
+        // 收起时位置同步动画回展开前原位（不再等动画结束瞬移）
+        AnimateSize(CollapsedW, CollapsedH, _originPos);
     }
 
-    private void AnimateSize(double toW, double toH)
+    /// <summary>展开目标位：保持收起态原点，必要时向左/上让位，使展开矩形完整落在当前屏工作区内。</summary>
+    private (double X, double Y) ComputeExpandedPos(
+        (double X, double Y, double W, double H) origin, double toWDip, double toHDip)
+    {
+        if (origin.W <= 0 || Width <= 0) return (origin.X, origin.Y);
+        double scale = origin.W / Width;
+        double wPx = toWDip * scale, hPx = toHDip * scale;
+        var area = ScreenUtil.WorkAreaAt(origin.X + origin.W / 2, origin.Y + origin.H / 2);
+        double dx = Math.Max(0, origin.X + wPx - area.Right);
+        double dy = Math.Max(0, origin.Y + hPx - area.Bottom);
+        double x = Math.Max(area.Left, origin.X - dx);
+        double y = Math.Max(area.Top, origin.Y - dy);
+        return (x, y);
+    }
+
+    private void AnimateSize(double toW, double toH, (double X, double Y)? targetPos)
     {
         _animating = true;
         var ease = new QuadraticEase { EasingMode = EasingMode.EaseOut };
@@ -358,29 +376,49 @@ public partial class StackWindow : Window
 
         var animW = new DoubleAnimation(toW, dur) { EasingFunction = ease };
         var animH = new DoubleAnimation(toH, dur) { EasingFunction = ease };
+
+        DoubleAnimation? animX = null, animY = null;
+        if (targetPos is { } target)
+        {
+            var rect = NativeMethods.GetWindowRectPhysical(GetHandle());
+            if (rect.W > 0 && Width > 0)
+            {
+                double scale = rect.W / Width;
+                // Left/Top 动画走 WPF DIP（同一屏内换算一致），与尺寸动画同拍
+                animX = new DoubleAnimation(Left + (target.X - rect.X) / scale, dur)
+                { EasingFunction = ease };
+                animY = new DoubleAnimation(Top + (target.Y - rect.Y) / scale, dur)
+                { EasingFunction = ease };
+            }
+        }
+
         animH.Completed += (_, _) =>
         {
             _animating = false;
+            // 幂等钉正：动画目标即最终值（尺寸+位置），防止最后一帧下发丢失
+            if (targetPos is { } t)
+                NativeMethods.SetWindowPosPx(GetHandle(), t.X, t.Y);
+            SyncHwndSize();
             ClampIntoWorkArea();
-            // 同帧内 hide/截屏/show 会把「尚未落到 HWND 的最终尺寸」盖回旧值
-            // （表现为收起后框体高度卡在展开值）。延后一帧，让 WPF 先下发最终尺寸。
+            if (!_expanded && _originPos is { } origin)
+                SavePosition(); // 收起已回到原位，写盘
+            // 延后一帧再截背景：同帧 hide/截屏/show 会把尚未落到 HWND 的最终尺寸盖回旧值
             Dispatcher.BeginInvoke(
                 System.Windows.Threading.DispatcherPriority.Background,
                 new Action(() =>
                 {
                     SyncHwndSize();
-                    if (!_expanded && _originPos is { } origin)
-                    {
-                        // 收起：回到展开前的桌面原位并写盘（展开期间的钳制位移不入档）
-                        NativeMethods.SetWindowPosPx(GetHandle(), origin.X, origin.Y);
-                        SavePosition();
-                    }
+                    if (targetPos is { } t2)
+                        NativeMethods.SetWindowPosPx(GetHandle(), t2.X, t2.Y);
                     CaptureBackdrop();
                     DesktopLayer.Attach(GetHandle());
                 }));
         };
+
         BeginAnimation(WidthProperty, animW);
         BeginAnimation(HeightProperty, animH);
+        if (animX != null) BeginAnimation(LeftProperty, animX);
+        if (animY != null) BeginAnimation(TopProperty, animY);
     }
 
     private void ClampIntoWorkArea()

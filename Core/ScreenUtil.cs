@@ -55,4 +55,11 @@ public static class ScreenUtil
         var pt = new System.Drawing.Point((int)physX, (int)physY);
         return Screen.FromPoint(pt).DeviceName;
     }
+
+    /// <summary>物理点所在显示器的工作区（物理像素）。</summary>
+    public static System.Drawing.Rectangle WorkAreaAt(double physX, double physY)
+    {
+        var pt = new System.Drawing.Point((int)physX, (int)physY);
+        return Screen.FromPoint(pt).WorkingArea;
+    }
 }
