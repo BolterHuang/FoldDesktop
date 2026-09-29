@@ -19,6 +19,10 @@ public static class BackdropCapture
             if (host.ActualWidth < 1 || host.ActualHeight < 1) return;
 
             NativeMethods.HideForCapture(hwnd);
+            // 竞态修复：单次 DwmFlush 可能返回「hide 尚未纳入」的当帧（截到窗口自己的旧画面，
+            // 展开态窗口大时表现为整块死黑）。睡过一个合成周期再 flush，确保截到 hide 后的新帧。
+            NativeMethods.FlushComposition();
+            Thread.Sleep(16);
             NativeMethods.FlushComposition();
             try
             {
