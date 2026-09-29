@@ -65,14 +65,38 @@ public static class DesktopLayer
         return found;
     }
 
-    /// <summary>把窗口插到图标宿主正上方（其上、普通窗口之下）。返回是否成功。</summary>
+    /// <summary>
+    /// 把窗口插到图标宿主**正上方**。实测语义：SetWindowPos(x, H) 是把 x 置于 H 之下，
+    /// 因此要站到 H 上面，锚必须取 H 的 z 前驱（插到前驱之下 = 紧邻 H 之上）。
+    /// 该调用同时把 TOPMOST 窗口降回普通 z 序（收起时清除展开置顶）。
+    /// </summary>
     public static bool Attach(IntPtr hwnd)
     {
         if (hwnd == IntPtr.Zero) return false;
         IntPtr host = GetIconHost();
         if (host == IntPtr.Zero) return false;
-        return SetWindowPos(hwnd, host, 0, 0, 0, 0,
+        IntPtr anchor = FindZPredecessor(host);
+        // host 已是 z 最顶时前驱为空 → anchor=IntPtr.Zero 即 HWND_TOP，语义仍正确
+        return SetWindowPos(hwnd, anchor, 0, 0, 0, 0,
             SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
+    }
+
+    /// <summary>top→bottom 枚举中 target 的上一个窗口（更靠顶的邻居）；找不到返回 Zero。</summary>
+    private static IntPtr FindZPredecessor(IntPtr target)
+    {
+        IntPtr prev = IntPtr.Zero;
+        bool found = false;
+        EnumWindows((h, _) =>
+        {
+            if (h == target)
+            {
+                found = true;
+                return false;
+            }
+            prev = h;
+            return true;
+        }, IntPtr.Zero);
+        return found ? prev : IntPtr.Zero;
     }
 
     public static void Invalidate() => _iconHost = null;

@@ -199,11 +199,10 @@ public partial class StackWindow : Window
         }
         if (radius <= 0)
         {
-            // 模糊 0：清晰截图看起来与透明无异，改为深色实心底（与设置窗同一语言）
+            // 模糊 0：完全透明——框内直接透视桌面，无截图、无遮罩
             BackdropImage.Effect = null;
             BackdropImage.Visibility = Visibility.Collapsed;
-            Tint.Background = new SolidColorBrush(
-                System.Windows.Media.Color.FromArgb(0xF2, 0x1A, 0x1A, 0x20));
+            Tint.Background = Brushes.Transparent;
         }
         else
         {

@@ -21,6 +21,12 @@ public static class NativeMethods
     [DllImport("user32.dll")]
     private static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
 
+    [DllImport("user32.dll", EntryPoint = "IsWindowVisible")]
+    private static extern bool IsWindowVisibleNative(IntPtr hWnd);
+
+    /// <summary>窗口当前是否可见（未隐藏、未最小化）。</summary>
+    public static bool IsWindowVisible(IntPtr hwnd) => IsWindowVisibleNative(hwnd);
+
     [DllImport("dwmapi.dll")]
     private static extern int DwmFlush();
 
