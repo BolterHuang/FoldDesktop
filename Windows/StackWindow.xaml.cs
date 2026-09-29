@@ -114,6 +114,7 @@ public partial class StackWindow : Window
         // Show 前的 SetWindowPos 会被覆盖；定位必须发生在 Show 之后（同一调用栈内，无闪烁）。
         win.Show();
         RestorePosition(win, stack);
+        ResolveOverlapOnShow(stack, win); // 堆间不重叠：历史/新建位置重叠时步进让开
         win.CaptureBackdrop(); // 定位完成后才截背景，否则截的是级联默认位置
         DesktopLayer.Attach(win.GetHandle());
         // WPF 可能在 Show 后的异步布局里再次挪动窗口（CW_USEDEFAULT 类竞态），
@@ -492,7 +493,16 @@ public partial class StackWindow : Window
             // 手动跟手拖动：不用 WPF DragMove（它走 WM_NCLBUTTONDOWN/HTCAPTION 系统循环，
             // 在 WS_EX_NOACTIVATE + 无边框窗口上不可靠）。SetWindowPosPx 不改 z 序不抢激活。
             double dx = now.X - _pressScreen.X, dy = now.Y - _pressScreen.Y;
-            NativeMethods.SetWindowPosPx(GetHandle(), _dragOriginWin.X + dx, _dragOriginWin.Y + dy);
+            double px = _dragOriginWin.X + dx, py = _dragOriginWin.Y + dy;
+            if (!_expanded)
+            {
+                // 收起态拖动：堆间吸附 + 不允许重叠（展开态是临时置顶视图，除外）
+                var rect = NativeMethods.GetWindowRectPhysical(GetHandle());
+                double scale = Width > 0 && rect.W > 0 ? rect.W / Width : 1.0;
+                double w = CollapsedW * scale, h = CollapsedH * scale;
+                (px, py) = LayoutSnapper.SnapAndAvoid(px, py, w, h, OtherStackRects(w, h));
+            }
+            NativeMethods.SetWindowPosPx(GetHandle(), px, py);
         };
 
         RootGrid.PreviewMouseLeftButtonUp += (_, e) =>
@@ -527,6 +537,61 @@ public partial class StackWindow : Window
         _stack.Y = rect.Y;
         _stack.Monitor = ScreenUtil.DeviceNameAt(rect.X + rect.W / 2, rect.Y + rect.H / 2);
         ConfigStore.SaveStacks();
+    }
+
+    /// <summary>其他堆的收起存档矩形（物理像素；同屏近似同一 scale）。</summary>
+    private List<Rect> OtherStackRects(double w, double h)
+    {
+        var list = new List<Rect>();
+        foreach (var s in ConfigStore.Stacks)
+        {
+            if (s.Id == _stack.Id) continue;
+            list.Add(new Rect(s.X, s.Y, w, h));
+        }
+        return list;
+    }
+
+    /// <summary>
+    /// 显示前防重叠：历史数据/新堆与其他堆的收起矩形相交时，向右下步进找空位并写回。
+    /// 展开态是临时置顶视图，不参与——这里约束的都是收起存档位。
+    /// </summary>
+    private static void ResolveOverlapOnShow(StackModel stack, StackWindow win)
+    {
+        var rect = NativeMethods.GetWindowRectPhysical(win.GetHandle());
+        if (rect.W <= 0 || win.Width <= 0) return;
+        double scale = rect.W / win.Width;
+        double w = CollapsedW * scale, h = CollapsedH * scale;
+
+        var others = new List<Rect>();
+        foreach (var s in ConfigStore.Stacks)
+            if (s.Id != stack.Id)
+                others.Add(new Rect(s.X, s.Y, w, h));
+        if (others.Count == 0) return;
+
+        double x = stack.X, y = stack.Y;
+        if (!others.Any(o => LayoutSnapper.StrictOverlap(new Rect(x, y, w, h), o)))
+            return;
+
+        var area = ScreenUtil.WorkAreaAt(x + w / 2, y + h / 2);
+        double step = 48 * scale;
+        for (int i = 0; i < 60; i++)
+        {
+            if (!others.Any(o => LayoutSnapper.StrictOverlap(new Rect(x, y, w, h), o)))
+                break;
+            x += step;
+            if (x + w > area.Right) { x = area.Left + 8; y += step; }
+            if (y + h > area.Bottom) { y = area.Top + 8; }
+        }
+        x = Math.Min(Math.Max(x, area.Left), Math.Max(area.Left, area.Right - w));
+        y = Math.Min(Math.Max(y, area.Top), Math.Max(area.Top, area.Bottom - h));
+
+        if (Math.Abs(x - stack.X) > 1 || Math.Abs(y - stack.Y) > 1)
+        {
+            stack.X = x;
+            stack.Y = y;
+            NativeMethods.SetWindowPosPx(win.GetHandle(), x, y);
+            ConfigStore.SaveStacks();
+        }
     }
 
     private static T? FindAncestor<T>(DependencyObject? current) where T : DependencyObject
