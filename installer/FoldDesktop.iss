@@ -2,7 +2,7 @@
 ; Build with: ISCC.exe /Qp FoldDesktop.iss (from this folder), or use build-installer.ps1
 
 #define MyAppName "FoldDesktop"
-#define MyAppVersion "0.0.1"
+#define MyAppVersion "0.0.2"
 #define MyAppPublisher "FoldDesktop"
 #define MyAppExeName "FoldDesktop.exe"
 
@@ -37,7 +37,7 @@ UsePreviousAppDir=yes
 UsePreviousGroup=yes
 UsePreviousTasks=yes
 SetupLogging=yes
-VersionInfoVersion=0.0.1.0
+VersionInfoVersion={#MyAppVersion}.0
 VersionInfoTextVersion={#MyAppVersion}
 VersionInfoProductTextVersion={#MyAppVersion}
 VersionInfoProductName={#MyAppName}

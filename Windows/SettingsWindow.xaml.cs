@@ -13,6 +13,11 @@ public partial class SettingsWindow : Window
     private List<ScannedApp> _allApps = new();
     private bool _loadingUi = true;
     private bool _loadingStyle;
+    private readonly System.Windows.Threading.DispatcherTimer _saveAppearance = new()
+    {
+        Interval = TimeSpan.FromMilliseconds(220)
+    };
+    private bool _settingsDirty, _stacksDirty;
 
     private static readonly string[] BorderColors =
         { "#FFFFFF", "#000000", "#0A84FF", "#34C759", "#FF9500", "#FF3B30", "#FFD60A", "#BF5AF2" };
@@ -20,7 +25,7 @@ public partial class SettingsWindow : Window
     private SettingsWindow()
     {
         InitializeComponent();
-        VersionText.Text = $"版本 {typeof(SettingsWindow).Assembly.GetName().Version!.ToString(3)}";
+        VersionText.Text = $"版本 v{typeof(SettingsWindow).Assembly.GetName().Version!.ToString(3)}";
 
         BlurSlider.Value = ConfigStore.Settings.BlurRadius;
         BorderSlider.Value = ConfigStore.Settings.BorderWidth;
@@ -32,6 +37,7 @@ public partial class SettingsWindow : Window
         AutoCollapseCheck.IsChecked = ConfigStore.Settings.AutoCollapseOnOpen;
         _loadingUi = false;
 
+        _saveAppearance.Tick += (_, _) => FlushAppearance();
         BuildColorRow();
         Loaded += async (_, _) =>
         {
@@ -40,7 +46,6 @@ public partial class SettingsWindow : Window
         };
         RefreshStackList();
         RefreshAppList();
-        LoadStackStyleEditor();
 
         SizeChanged += (_, _) => RebuildFrameGeometry();
         Loaded += (_, _) =>
@@ -56,6 +61,7 @@ public partial class SettingsWindow : Window
         Closed += (_, _) =>
         {
             ConfigStore.ConfigChanged -= OnConfigChanged;
+            FlushAppearance();
             _instance = null;
         };
     }
@@ -75,14 +81,7 @@ public partial class SettingsWindow : Window
         }
     }
 
-    private void OnConfigChanged()
-    {
-        Dispatcher.BeginInvoke(() =>
-        {
-            RefreshStackList();
-            LoadStackStyleEditor();
-        });
-    }
+    private void OnConfigChanged() => Dispatcher.BeginInvoke(RefreshStackList);
 
     // ---------- chrome ----------
 
@@ -124,12 +123,16 @@ public partial class SettingsWindow : Window
 
     private void RefreshStackList()
     {
-        string? selectedId = SelectedStack?.Id;
-        StackList.ItemsSource = null;
-        StackList.ItemsSource = ConfigStore.Stacks;
-        if (selectedId != null)
-            StackList.SelectedItem = ConfigStore.Stacks.FirstOrDefault(s => s.Id == selectedId);
+        // 两个页面共享同一视图的当前项。重命名或删除后按 ID 保留选择。
+        string? id = SelectedStack?.Id;
+        var selected = ConfigStore.Stacks.FirstOrDefault(s => s.Id == id) ?? ConfigStore.Stacks.FirstOrDefault();
+        var view = new System.Windows.Data.ListCollectionView(ConfigStore.Stacks.ToList());
+        view.MoveCurrentTo(selected);
+        StackList.SelectionChanged -= StackList_SelectionChanged;
+        try { StackList.ItemsSource = view; }
+        finally { StackList.SelectionChanged += StackList_SelectionChanged; }
         RefreshMemberList();
+        LoadStackStyleEditor();
     }
 
     private void RefreshMemberList()
@@ -320,13 +323,31 @@ public partial class SettingsWindow : Window
 
     // ---------- 外观滑块 ----------
 
+    // 每次拖动立即预览，仅合并磁盘写入。不要广播结构变更或重建成员图标。
+    private void PreviewAppearance(StackModel? stack = null)
+    {
+        StackWindow.UpdateAppearance(stack);
+        if (stack == null) _settingsDirty = true;
+        else _stacksDirty = true;
+        _saveAppearance.Stop();
+        _saveAppearance.Start();
+    }
+
+    private void FlushAppearance()
+    {
+        _saveAppearance.Stop();
+        if (_settingsDirty) ConfigStore.SaveSettings();
+        if (_stacksDirty) ConfigStore.SaveStacks();
+        _settingsDirty = _stacksDirty = false;
+    }
+
     private void BlurSlider_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
     {
         if (_loadingUi || BlurValueText == null) return;
         ConfigStore.Settings.BlurRadius = BlurSlider.Value;
         BlurValueText.Text = $"{BlurSlider.Value:0} px";
-        ConfigStore.SaveSettings();
-        ConfigStore.RaiseChanged();
+        if (SelectedStack is { BlurRadius: null }) SyncStackSlider(StackBlurSlider, StackBlurValueText, BlurSlider, BlurValueText);
+        PreviewAppearance();
     }
 
     private void BorderSlider_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
@@ -334,11 +355,22 @@ public partial class SettingsWindow : Window
         if (_loadingUi || BorderValueText == null) return;
         ConfigStore.Settings.BorderWidth = BorderSlider.Value;
         BorderValueText.Text = $"{BorderSlider.Value:0.#} px";
-        ConfigStore.SaveSettings();
-        ConfigStore.RaiseChanged();
+        if (SelectedStack is { BorderWidth: null }) SyncStackSlider(StackBorderSlider, StackBorderValueText, BorderSlider, BorderValueText);
+        PreviewAppearance();
     }
 
     // ---------- 单堆独立外观 ----------
+
+    private void SyncStackSlider(Slider slider, TextBlock label, Slider global, TextBlock globalLabel)
+    {
+        _loadingStyle = true;
+        try
+        {
+            slider.Value = global.Value;
+            label.Text = globalLabel.Text;
+        }
+        finally { _loadingStyle = false; }
+    }
 
     private void BuildColorRow()
     {
@@ -346,11 +378,16 @@ public partial class SettingsWindow : Window
         {
             var dot = new Border
             {
-                Width = 22,
-                Height = 22,
-                CornerRadius = new CornerRadius(11),
-                Background = new System.Windows.Media.SolidColorBrush(
-                    (System.Windows.Media.Color)System.Windows.Media.ColorConverter.ConvertFromString(hex)),
+                Width = 24,
+                Height = 24,
+                CornerRadius = new CornerRadius(12),
+                Background = System.Windows.Media.Brushes.Transparent,
+                Child = new System.Windows.Shapes.Ellipse
+                {
+                    Margin = new Thickness(2),
+                    Fill = new System.Windows.Media.SolidColorBrush(
+                        (System.Windows.Media.Color)System.Windows.Media.ColorConverter.ConvertFromString(hex))
+                },
                 BorderThickness = new Thickness(2),
                 BorderBrush = System.Windows.Media.Brushes.Transparent,
                 Tag = hex,
@@ -378,25 +415,19 @@ public partial class SettingsWindow : Window
         _loadingStyle = true;
         try
         {
-            if (stack == null)
-            {
-                StackStylePanel.IsEnabled = false;
-                StyleTargetText.Text = "请先在左侧选择一个堆叠";
-                UpdateColorSelection(null);
-                return;
-            }
-            StackStylePanel.IsEnabled = true;
-            bool follow = stack.BlurRadius is null && stack.BorderWidth is null
-                          && string.IsNullOrEmpty(stack.BorderColor);
-            StyleTargetText.Text = $"当前编辑：{stack.Name}";
-            StackFollowCheck.IsChecked = follow;
+            StyleStackPicker.Visibility = StackFollowCheck.Visibility = StackStylePanel.Visibility =
+                stack == null ? Visibility.Collapsed : Visibility.Visible;
+            EmptyStylePanel.Visibility = stack == null ? Visibility.Visible : Visibility.Collapsed;
+            if (stack == null) return;
+            StackFollowCheck.IsChecked = stack.BlurRadius is null && stack.BorderWidth is null
+                                        && string.IsNullOrEmpty(stack.BorderColor);
             double blur = stack.BlurRadius ?? ConfigStore.Settings.BlurRadius;
             double bw = stack.BorderWidth ?? ConfigStore.Settings.BorderWidth;
             StackBlurSlider.Value = blur;
             StackBorderSlider.Value = bw;
             StackBlurValueText.Text = $"{blur:0} px";
             StackBorderValueText.Text = $"{bw:0.#} px";
-            UpdateColorSelection(follow ? "#FFFFFF" : stack.BorderColor);
+            UpdateColorSelection(stack.BorderColor ?? "#FFFFFF");
         }
         finally
         {
@@ -416,48 +447,50 @@ public partial class SettingsWindow : Window
             stack.BorderColor = null;
         }
         else
-        {
-            // 进入独立模式：先把当前全局值复制为该堆的起点
-            stack.BlurRadius = ConfigStore.Settings.BlurRadius;
-            stack.BorderWidth = ConfigStore.Settings.BorderWidth;
-            stack.BorderColor = "#FFFFFF";
-        }
-        ConfigStore.SaveStacks();
-        ConfigStore.RaiseChanged();
+            SetIndependentStyle(stack);
         LoadStackStyleEditor();
+        PreviewAppearance(stack);
+    }
+
+    private void SetIndependentStyle(StackModel stack)
+    {
+        // 从当前外观起步，保留默认描边的透明度。直接拖动也能切换到独立模式。
+        stack.BlurRadius ??= ConfigStore.Settings.BlurRadius;
+        stack.BorderWidth ??= ConfigStore.Settings.BorderWidth;
+        _loadingStyle = true;
+        try { StackFollowCheck.IsChecked = false; }
+        finally { _loadingStyle = false; }
     }
 
     private void StackBlurSlider_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
     {
         if (_loadingStyle || StackBlurValueText == null) return;
         var stack = SelectedStack;
-        if (stack == null || StackFollowCheck.IsChecked == true) return;
+        if (stack == null) return;
+        SetIndependentStyle(stack);
         stack.BlurRadius = StackBlurSlider.Value;
         StackBlurValueText.Text = $"{StackBlurSlider.Value:0} px";
-        ConfigStore.SaveStacks();
-        ConfigStore.RaiseChanged();
+        PreviewAppearance(stack);
     }
 
     private void StackBorderSlider_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
     {
         if (_loadingStyle || StackBorderValueText == null) return;
         var stack = SelectedStack;
-        if (stack == null || StackFollowCheck.IsChecked == true) return;
+        if (stack == null) return;
+        SetIndependentStyle(stack);
         stack.BorderWidth = StackBorderSlider.Value;
         StackBorderValueText.Text = $"{StackBorderSlider.Value:0.#} px";
-        ConfigStore.SaveStacks();
-        ConfigStore.RaiseChanged();
+        PreviewAppearance(stack);
     }
 
     private void ApplyBorderColor(string hex)
     {
         var stack = SelectedStack;
         if (stack == null) return;
-        if (StackFollowCheck.IsChecked == true)
-            StackFollowCheck.IsChecked = false; // 触发 Unchecked：复制全局起点
+        SetIndependentStyle(stack);
         stack.BorderColor = hex;
-        ConfigStore.SaveStacks();
-        ConfigStore.RaiseChanged();
+        PreviewAppearance(stack);
         UpdateColorSelection(hex);
     }
 

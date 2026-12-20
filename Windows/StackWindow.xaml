@@ -21,11 +21,9 @@
         <Grid x:Name="RootGrid" AllowDrop="True" Cursor="Hand">
             <!-- 内容按超椭圆（iPhone 式 squircle）裁剪；描边走同一几何的 Path -->
             <Grid x:Name="ClipHost">
-                <!-- 毛玻璃：负外边距让模糊有足够采样边，框架裁剪负责切边 -->
-                <Grid x:Name="BackdropHost" Margin="-72">
-                    <Border x:Name="BackdropImage"/>
-                </Grid>
-                <Border x:Name="Tint" Background="#40000000"/>
+                <!-- 不支持系统实时模糊时才绘制壁纸。遮罩、文字、描边使用独立层。 -->
+                <Border x:Name="BackdropImage" Margin="-72" Visibility="Collapsed" IsHitTestVisible="False"/>
+                <Border x:Name="Tint" Background="#01000000"/>
 
                 <!-- 收起态：三层扇形真图标 + 标签 -->
                 <Grid x:Name="CollapsedView">

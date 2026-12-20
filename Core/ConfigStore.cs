@@ -79,8 +79,13 @@ public static class ConfigStore
         Settings.BorderWidth = Math.Clamp(Settings.BorderWidth, 0, 6);
         var stacks = ReadJson<List<StackModel>>(StacksPath);
         Stacks.Clear();
-        if (stacks != null)
-            Stacks.AddRange(stacks);
+        if (stacks == null) return;
+        foreach (var stack in stacks)
+        {
+            if (stack.BlurRadius is double radius) stack.BlurRadius = Math.Clamp(radius, 0, 64);
+            if (stack.BorderWidth is double width) stack.BorderWidth = Math.Clamp(width, 0, 6);
+            Stacks.Add(stack);
+        }
     }
 
     private static T? ReadJson<T>(string path) where T : class

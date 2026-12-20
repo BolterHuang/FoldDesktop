@@ -28,6 +28,11 @@ public partial class StackWindow : Window
     private bool IsExpanded => _active == (_anchor ?? this);
     private bool _closed;
     private int _backdropVersion;
+    private LiveBackdrop? _liveBackdrop;
+    private bool _useWallpaper;
+    private double _blurRadius;
+    private string? _strokeColor;
+    private Rect _wallpaperBounds = Rect.Empty;
     private bool _pressed;
     private bool _dragged;
     private System.Drawing.Point _pressScreen;
@@ -64,11 +69,25 @@ public partial class StackWindow : Window
             HwndSource.FromHwnd(hwnd)?.AddHook(WndProc);
         };
         RootGrid.SizeChanged += (_, _) => RebuildFrameGeometry();
+        Scene.IsVisibleChanged += (_, _) =>
+        {
+            if (!Scene.IsVisible) _liveBackdrop?.Hide();
+        };
+        if (IsPanel)
+        {
+            // 与展开、收起时内容层的 WPF 淡入淡出同步。
+            System.ComponentModel.DependencyPropertyDescriptor.FromProperty(OpacityProperty, typeof(Grid))
+                .AddValueChanged(RootGrid, OnPanelOpacityChanged);
+        }
         Closed += (_, _) =>
         {
             _closed = true;
+            _liveBackdrop?.Dispose();
+            _liveBackdrop = null;
             if (IsPanel)
             {
+                System.ComponentModel.DependencyPropertyDescriptor.FromProperty(OpacityProperty, typeof(Grid))
+                    .RemoveValueChanged(RootGrid, OnPanelOpacityChanged);
                 _compositor?.Dispose();
                 return;
             }
@@ -109,8 +128,12 @@ public partial class StackWindow : Window
         }
         if (msg == WM_WINDOWPOSCHANGING && lParam != IntPtr.Zero)
             DesktopLayer.PreventRaise(lParam);
-        if (msg == WM_WINDOWPOSCHANGED && lParam != IntPtr.Zero && DesktopLayer.OrderChanged(lParam))
-            QueueOrderCheck();
+        if (msg == WM_WINDOWPOSCHANGED && lParam != IntPtr.Zero)
+        {
+            if (DesktopLayer.OrderChanged(lParam)) QueueOrderCheck();
+            if (_liveBackdrop != null && Scene.IsVisible && _blurRadius > 0)
+                SyncBackdrop();
+        }
         if (msg == NativeMethods.WM_INPUT && IsPanel && IsExpanded &&
             NativeMethods.TryGetMouseDown(lParam, out var pt))
         {
@@ -171,8 +194,8 @@ public partial class StackWindow : Window
         if (ScreenUtil.DeviceNameAt(stack.X, stack.Y) == stack.Monitor &&
             (Math.Abs(placed.X - stack.X) > 1 || Math.Abs(placed.Y - stack.Y) > 1))
             win.SavePosition();
-        win.CaptureBackdrop();
         DesktopLayer.Attach(win.GetHandle());
+        win.SyncBackdrop();
         if (Instances.Count <= 12 && stack.Members.Count is > 0 and <= 32)
             win.Dispatcher.InvokeAsync(win.PrepareExpansion, System.Windows.Threading.DispatcherPriority.SystemIdle);
         if (_desktopTimer == null)
@@ -213,14 +236,25 @@ public partial class StackWindow : Window
     {
         if (Instances.Count == 0) return;
         var handles = new List<IntPtr>(Instances.Count * 2);
+        void AddWindow(StackWindow window)
+        {
+            handles.Add(window.GetHandle());
+            if (window._liveBackdrop != null) handles.Add(window._liveBackdrop.Handle);
+        }
         foreach (var win in Instances.Values)
         {
             if (win._closed) continue;
-            handles.Add(win.GetHandle());
+            AddWindow(win);
             // 预热、展开、收回的面板共用同一窗口，隐藏时也可能夹在堆之间。
-            if (win._panel is { _closed: false } panel) handles.Add(panel.GetHandle());
+            if (win._panel is { _closed: false } panel) AddWindow(panel);
         }
         DesktopLayer.EnsureOrder(DesktopLayer.GetIconHost(), handles);
+        foreach (var win in Instances.Values)
+        {
+            win._liveBackdrop?.EnsureBehind(win.GetHandle());
+            if (win._panel is { _closed: false } panel)
+                panel._liveBackdrop?.EnsureBehind(panel.GetHandle());
+        }
     }
 
     private static void CheckDesktop(bool refresh = false)
@@ -252,7 +286,8 @@ public partial class StackWindow : Window
                 ClampIntoWorkArea();
                 ResolveOverlapOnShow(this);
             }
-            CaptureBackdrop();
+            if (refresh) _wallpaperBounds = Rect.Empty;
+            SyncBackdrop();
         }
     }
 
@@ -281,49 +316,101 @@ public partial class StackWindow : Window
 
     // ---------- 外观 ----------
 
+    internal static void UpdateAppearance(StackModel? target)
+    {
+        if (target != null)
+        {
+            if (Instances.TryGetValue(target.Id, out var win)) Apply(win);
+            return;
+        }
+        foreach (var win in Instances.Values)
+            if (win._stack.BlurRadius == null || win._stack.BorderWidth == null) Apply(win);
+
+        static void Apply(StackWindow win)
+        {
+            win.ApplyAppearance();
+            win._panel?.ApplyAppearance();
+        }
+    }
+
     private void ApplyAppearance()
     {
-        // 单堆独立外观优先，null 回落全局
-        double bw = _stack.BorderWidth ?? ConfigStore.Settings.BorderWidth;
+        FramePath.StrokeThickness = _stack.BorderWidth ?? ConfigStore.Settings.BorderWidth;
+        if (_strokeColor != _stack.BorderColor)
+        {
+            _strokeColor = _stack.BorderColor;
+            try
+            {
+                FramePath.Stroke = new SolidColorBrush((System.Windows.Media.Color)
+                    System.Windows.Media.ColorConverter.ConvertFromString(_strokeColor ?? "#99FFFFFF"));
+            }
+            catch (Exception ex) when (ex is FormatException or NotSupportedException or ArgumentException)
+            {
+                FramePath.Stroke = new SolidColorBrush(System.Windows.Media.Color.FromArgb(0x99, 255, 255, 255));
+            }
+        }
+
         double radius = _stack.BlurRadius ?? ConfigStore.Settings.BlurRadius;
-        FramePath.StrokeThickness = bw;
-        try
-        {
-            FramePath.Stroke = new SolidColorBrush((System.Windows.Media.Color)
-                System.Windows.Media.ColorConverter.ConvertFromString(
-                    _stack.BorderColor ?? "#99FFFFFF"));
-        }
-        catch
-        {
-            FramePath.Stroke = new SolidColorBrush(
-                System.Windows.Media.Color.FromArgb(0x99, 0xFF, 0xFF, 0xFF));
-        }
+        if (_blurRadius == radius) return;
+        bool wasOff = _blurRadius <= 0;
+        _blurRadius = radius;
         if (radius <= 0)
         {
-            // 模糊 0：近隐形底——alpha=1 肉眼不可见（满足“完全透明、无黑罩”），
-            // 但系统对分层窗口 alpha=0 的像素会直接穿透给下层窗口（点击被桌面吃掉），
-            // alpha=1 保证 hit-test 命中本窗、点击事件进 WPF。
+            _liveBackdrop?.Hide();
             _backdropVersion++;
+            _wallpaperBounds = Rect.Empty;
             BackdropImage.Background = null;
-            BackdropImage.Effect = null;
             BackdropImage.Visibility = Visibility.Collapsed;
-            Tint.Background = new SolidColorBrush(
-                System.Windows.Media.Color.FromArgb(0x01, 0x00, 0x00, 0x00));
+            // 分层窗口需要至少 1/255 的透明度才能接收点击。
+            Tint.Background = new SolidColorBrush(System.Windows.Media.Color.FromArgb(1, 0, 0, 0));
+            return;
         }
-        else
+        if (wasOff) Tint.Background = new SolidColorBrush(System.Windows.Media.Color.FromArgb(0x40, 0, 0, 0));
+        if (wasOff) SyncBackdrop();
+        else if (BackdropImage.Effect is BlurEffect blur) blur.Radius = radius;
+        else if (_liveBackdrop != null && Scene.IsVisible) UpdateMaskIntensity();
+    }
+
+    private void OnPanelOpacityChanged(object? sender, EventArgs args)
+    {
+        if (_liveBackdrop != null && _blurRadius > 0 && Scene.IsVisible) UpdateMaskIntensity();
+    }
+
+    private void UpdateMaskIntensity()
+    {
+        if (!_liveBackdrop!.SetBlur(_blurRadius * VisualTreeHelper.GetDpi(this).DpiScaleX, RootGrid.Opacity))
+            UseWallpaper();
+    }
+
+    private void SyncBackdrop()
+    {
+        if (_closed || _blurRadius <= 0 || !Scene.IsVisible) return;
+        if (!_useWallpaper && _liveBackdrop == null)
         {
-            BackdropImage.Visibility = Visibility.Visible;
-            Tint.Background = new SolidColorBrush(
-                System.Windows.Media.Color.FromArgb(0x40, 0x00, 0x00, 0x00));
-            if (BackdropImage.Effect is BlurEffect blur)
-            {
-                blur.Radius = radius;
-            }
-            else
-            {
-                BackdropImage.Effect = new BlurEffect { Radius = radius };
-            }
+            _liveBackdrop = LiveBackdrop.Create();
+            if (_liveBackdrop != null) QueueOrderCheck();
+            else _useWallpaper = true;
         }
+        if (_liveBackdrop != null)
+        {
+            if (_liveBackdrop.Place(GetHandle(), BoundsPx(), VisualTreeHelper.GetDpi(this).DpiScaleX))
+                UpdateMaskIntensity();
+            else UseWallpaper();
+            return;
+        }
+        UseWallpaper();
+    }
+
+    private void UseWallpaper()
+    {
+        _useWallpaper = true;
+        _liveBackdrop?.Dispose();
+        _liveBackdrop = null;
+        BackdropImage.Visibility = Visibility.Visible;
+        if (BackdropImage.Effect is not BlurEffect blur)
+            BackdropImage.Effect = blur = new BlurEffect { RenderingBias = RenderingBias.Performance };
+        blur.Radius = _blurRadius;
+        RefreshWallpaper();
     }
 
     private void OnConfigChanged()
@@ -336,7 +423,6 @@ public partial class StackWindow : Window
         FinishMotion();
         ApplyAppearance();
         RefreshView();
-        CaptureBackdrop();
         if (_panel != null)
         {
             _panel.ApplyAppearance();
@@ -544,7 +630,7 @@ public partial class StackWindow : Window
         FoldBadge.RenderTransform = new RotateTransform(target.Bottom <= anchor.Top ? 0 :
             target.Top >= anchor.Bottom ? 180 : target.Right <= anchor.Left ? -90 : 90);
         _panel.SetPanelBounds(target, anchor, scale, prepare);
-        if (!prepare) _panel.CaptureBackdrop();
+        if (!prepare) _panel.SyncBackdrop();
     }
 
     private Rect BoundsPx()
@@ -655,6 +741,7 @@ public partial class StackWindow : Window
                 (px, py) = LayoutSnapper.SnapAndAvoid(px, py, w, h, OtherStackRects());
             }
             NativeMethods.SetWindowPosPx(GetHandle(), px, py);
+            if (_useWallpaper && _blurRadius > 0) RefreshWallpaper();
         };
 
         RootGrid.PreviewMouseLeftButtonUp += (_, e) =>
@@ -680,7 +767,7 @@ public partial class StackWindow : Window
             {
                 ClampIntoWorkArea();
                 if (!IsPanel) SavePosition();
-                CaptureBackdrop();
+                SyncBackdrop();
             }
             else if (wasClick)
             {
@@ -746,15 +833,18 @@ public partial class StackWindow : Window
             && p.X <= MemberPanel.ActualWidth && p.Y <= MemberPanel.ActualHeight;
     }
 
-    private async void CaptureBackdrop()
+    private async void RefreshWallpaper()
     {
-        if (_closed || !IsVisible || BackdropImage.Visibility != Visibility.Visible) return;
-        int version = ++_backdropVersion;
+        if (_closed || !Scene.IsVisible || _blurRadius <= 0) return;
         var bounds = BoundsPx();
+        if (bounds == _wallpaperBounds || bounds.Width < 1 || bounds.Height < 1) return;
+        _wallpaperBounds = bounds;
+        int version = ++_backdropVersion;
         double padding = 72 * VisualTreeHelper.GetDpi(this).DpiScaleX;
         bounds.Inflate(padding, padding);
         var brush = await BackdropCapture.GetAsync(bounds);
-        if (!_closed && version == _backdropVersion) BackdropImage.Background = brush;
+        if (_closed || version != _backdropVersion) return;
+        BackdropImage.Background = brush;
     }
 
     // ---------- 菜单 ----------

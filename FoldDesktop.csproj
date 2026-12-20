@@ -11,7 +11,7 @@
     <RootNamespace>FoldDesktop</RootNamespace>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <ApplicationIcon>Assets\app.ico</ApplicationIcon>
-    <Version>0.0.1</Version>
+    <Version>0.0.2</Version>
     <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
     <AssemblyTitle>FoldDesktop</AssemblyTitle>
     <Product>FoldDesktop</Product>
@@ -35,7 +35,7 @@
     <BuildMotion Condition="'$(BuildMotion)' == '' and '$(OS)' == 'Windows_NT' and Exists('$(MSBuildProgramFiles32)\Microsoft Visual Studio\Installer\vswhere.exe')">true</BuildMotion>
   </PropertyGroup>
   <Target Name="CompileMotion" BeforeTargets="PrepareForBuild" Condition="'$(BuildMotion)' == 'true'"
-          Inputs="Native\FoldMotion.cpp;Native\BuildMotion.cmd" Outputs="$(MotionDir)\FoldMotion.dll">
+          Inputs="Native\FoldMotion.cpp;Native\Backdrop.cpp;Native\BuildMotion.cmd" Outputs="$(MotionDir)\FoldMotion.dll">
     <MakeDir Directories="$(MotionDir)"/>
     <Exec Command="&quot;$(MSBuildProjectDirectory)\Native\BuildMotion.cmd&quot; &quot;$(MotionDir)&quot;" IgnoreExitCode="true">
       <Output TaskParameter="ExitCode" PropertyName="MotionBuildExitCode"/>
