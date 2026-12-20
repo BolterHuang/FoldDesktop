@@ -227,8 +227,7 @@ FoldDesktop/
 │  └─ BuildMotion.cmd             # 调用 MSVC 编译 FoldMotion.dll
 ├─ Assets/                        # 应用图标资源
 ├─ FoldDesktop.Tests/             # xUnit 单元测试
-├─ installer/                     # Inno Setup 脚本与打包脚本
-└─ docs/                          # 设计规格与研究文档
+└─ installer/                     # Inno Setup 脚本与打包脚本
 ```
 
 ## 实现要点
@@ -266,7 +265,6 @@ FoldDesktop/
 ## 致谢
 
 - 交互形态参考了 macOS 桌面堆叠与 MacDesk 的扇形图标堆设计。
-- 部分产品功能与边界调研记录见 `docs/research/deskorder-analysis.md`。
 
 ## 许可证
 
