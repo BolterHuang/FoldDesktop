@@ -6,7 +6,8 @@ namespace FoldDesktop.Core;
 /// 堆布局吸附与防重叠（纯函数，物理像素坐标）：
 /// 1) 先保证与所有堆不重叠（严格相交判定，边界接触合法）；
 /// 2) 再做边贴边吸附（留 GapPx 缝隙，SnapPx 阈值），且吸附不得引入新重叠；
-/// 3) 终检兜底。「展开除外」：参与计算的是各堆的收起存档矩形。
+/// 3) 终检兜底。SnapAndAvoid 只管收起态（参与计算的是各堆的收起存档矩形）；
+/// 展开态定位走 PlaceExpanded（展开矩形不得压住任何其它堆叠）。
 /// </summary>
 public static class LayoutSnapper
 {
@@ -53,6 +54,99 @@ public static class LayoutSnapper
     /// <summary>两矩形严格重叠（边界接触不算）。</summary>
     public static bool StrictOverlap(Rect a, Rect b) =>
         !(a.Right <= b.Left || a.Left >= b.Right || a.Bottom <= b.Top || a.Top >= b.Bottom);
+
+    /// <summary>实际展开时保留原图标。面板跟随整行的上沿或下沿，避免相邻堆切换时上下跳动。</summary>
+    public static Rect PlacePanel(Rect anchor, Rect area, IReadOnlyList<Rect> neighbours,
+        int members, double scale)
+    {
+        double gap = Math.Round(8 * scale);
+        var obstacles = neighbours.Where(r => StrictOverlap(r, area)).Append(anchor).ToArray();
+        int columns = Math.Clamp((int)((area.Width / scale - 32) / 104), 1, Math.Clamp(members, 1, 4));
+        int rows = Math.Max(1, (members + columns - 1) / columns);
+        double width = Math.Min(area.Width, Math.Ceiling(scale *
+            (members == 0 ? 280 : Math.Max(240, 32 + columns * 104))));
+        double height = Math.Min(area.Height, Math.Ceiling(scale * (members == 0 ? 148 : 64 + rows * 104)));
+        double cx = anchor.X + anchor.Width / 2, cy = anchor.Y + anchor.Height / 2;
+        double x = Math.Clamp(Math.Round(cx - width / 2), area.Left, area.Right - width);
+        var row = obstacles.Where(o => Math.Abs(o.Top - anchor.Top) <= anchor.Height / 3
+            && o.Right > x - gap && o.Left < x + width + gap).ToArray();
+        double above = row.Min(o => o.Top) - gap, below = row.Max(o => o.Bottom) + gap;
+        double topRoom = above - area.Top, bottomRoom = area.Bottom - below;
+        bool up = topRoom >= bottomRoom;
+        double freeHeight = Math.Max(topRoom, bottomRoom);
+        // 大堆先用可用高度和滚动条，避免整块跳到屏幕另一侧。
+        if (height > freeHeight && freeHeight >= 168 * scale)
+        {
+            height = Math.Floor(freeHeight);
+            width = Math.Min(area.Width, width + Math.Ceiling(18 * scale));
+            x = Math.Clamp(Math.Round(cx - width / 2), area.Left, area.Right - width);
+        }
+
+        var preferred = new Rect(x, up ? above - height : below, width, height);
+        bool Fits(Rect r) => area.Contains(r) &&
+            !obstacles.Any(o => StrictOverlap(r, Rect.Inflate(o, gap, gap)));
+        if (Fits(preferred)) return preferred;
+        var opposite = new Rect(x, up ? below : above - height, width, height);
+        if (Fits(opposite)) return opposite;
+
+        // 两侧都被挡住时选距图标最近的空位。边缘处的横向滑动也须以图标中心为参照。
+        double centeredY = Math.Round(cy - height / 2);
+        var pos = FindSpace(x, centeredY, width, height, gap, area, obstacles);
+        return new Rect(pos.X, pos.Y, width, height);
+    }
+
+    public static (double X, double Y) PlaceExpanded(
+        double x0, double y0, double w, double h, double gap, Rect area, IReadOnlyList<Rect> others)
+    {
+        var start = new Rect(x0, y0, w, h);
+        if (area.Contains(start) && !AnyOverlap(start, others)) return (x0, y0);
+        return FindSpace(x0, y0, w, h, gap, area, others);
+    }
+
+    // 先保留间距，再尝试贴边，最后按工作区内实际遮挡面积选点。遍历时直接保留最优解。
+    private static (double X, double Y) FindSpace(double x0, double y0, double w, double h,
+        double gap, Rect area, IReadOnlyList<Rect> others)
+    {
+        double right = Math.Max(area.Left, area.Right - w);
+        double bottom = Math.Max(area.Top, area.Bottom - h);
+        var best = (X: Math.Clamp(x0, area.Left, right), Y: Math.Clamp(y0, area.Top, bottom));
+        double leastOverlap = double.PositiveInfinity, leastTravel = double.PositiveInfinity;
+        foreach (double margin in new[] { gap, 0 })
+        {
+            var xs = new SortedSet<double> { area.Left, right, Math.Clamp(x0, area.Left, right) };
+            var ys = new SortedSet<double> { area.Top, bottom, Math.Clamp(y0, area.Top, bottom) };
+            foreach (var o in others)
+            {
+                xs.Add(Math.Clamp(o.Left - margin - w, area.Left, right));
+                xs.Add(Math.Clamp(o.Right + margin, area.Left, right));
+                ys.Add(Math.Clamp(o.Top - margin - h, area.Top, bottom));
+                ys.Add(Math.Clamp(o.Bottom + margin, area.Top, bottom));
+            }
+            foreach (double x in xs)
+            foreach (double y in ys)
+            {
+                double travel = (x - x0) * (x - x0) + (y - y0) * (y - y0);
+                if (leastOverlap == 0 && travel >= leastTravel) continue;
+                double overlap = 0;
+                foreach (var o in others)
+                {
+                    double dx = Math.Min(x + w, o.Right + margin) - Math.Max(x, o.Left - margin);
+                    double dy = Math.Min(y + h, o.Bottom + margin) - Math.Max(y, o.Top - margin);
+                    if (dx > 0 && dy > 0) overlap += dx * dy;
+                    if (overlap > leastOverlap || (margin > 0 && overlap > 0)) break;
+                }
+                if (margin > 0 && overlap > 0) continue;
+                if (overlap < leastOverlap || (overlap == leastOverlap && travel < leastTravel))
+                {
+                    best = (x, y);
+                    leastOverlap = overlap;
+                    leastTravel = travel;
+                }
+            }
+            if (leastOverlap == 0) break;
+        }
+        return best;
+    }
 
     private static bool AnyOverlap(Rect me, IReadOnlyList<Rect> others) =>
         others.Any(o => StrictOverlap(me, o));

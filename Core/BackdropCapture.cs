@@ -1,59 +1,50 @@
 using System.Windows;
-using System.Windows.Interop;
+using System.Windows.Media;
 using System.Windows.Media.Imaging;
+using Microsoft.Win32;
 
 namespace FoldDesktop.Core;
 
-/// <summary>
-/// 窗口背后区域截屏（先隐藏自己 + 等 DWM 合成，避免把窗口自身像素截进背景）。
-/// </summary>
-public static class BackdropCapture
+/// <summary>共享只读壁纸快照，按显示器裁出毛玻璃背景。无需隐藏窗口或等待桌面合成。</summary>
+internal static class BackdropCapture
 {
-    public static void Capture(Window window, FrameworkElement host, Action<BitmapSource> apply)
+    private static Task<BitmapSource?>? _wallpaper;
+    public static void Invalidate() => _wallpaper = null;
+
+    public static async Task<ImageBrush?> GetAsync(Rect rect)
     {
-        IntPtr hwnd = new WindowInteropHelper(window).Handle;
-        if (hwnd == IntPtr.Zero) return;
+        var screen = System.Windows.Forms.Screen.FromPoint(
+            new System.Drawing.Point((int)(rect.X + rect.Width / 2), (int)(rect.Y + rect.Height / 2)));
+        var bounds = screen.Bounds;
+        var bitmap = await (_wallpaper ??= Task.Run(Load));
+        if (bitmap == null) return null;
+        double scale = Math.Max(bounds.Width / bitmap.Width, bounds.Height / bitmap.Height);
+        double left = bounds.Left + (bounds.Width - bitmap.Width * scale) / 2;
+        double top = bounds.Top + (bounds.Height - bitmap.Height * scale) / 2;
+        return new ImageBrush(bitmap)
+        {
+            ViewboxUnits = BrushMappingMode.Absolute, Stretch = Stretch.Fill,
+            Viewbox = new Rect((rect.X - left) / scale, (rect.Y - top) / scale,
+                rect.Width / scale, rect.Height / scale)
+        };
+    }
+
+    private static BitmapSource? Load()
+    {
         try
         {
-            if (window.ActualWidth < 10 || window.ActualHeight < 10) return;
-            if (host.ActualWidth < 1 || host.ActualHeight < 1) return;
-
-            NativeMethods.HideForCapture(hwnd);
-            // 竞态修复：单次 DwmFlush 可能返回「hide 尚未纳入」的当帧（截到窗口自己的旧画面，
-            // 展开态窗口大时表现为整块死黑）。睡过一个合成周期再 flush，确保截到 hide 后的新帧。
-            NativeMethods.FlushComposition();
-            Thread.Sleep(16);
-            NativeMethods.FlushComposition();
-            try
-            {
-                Point origin = host.PointToScreen(new Point(0, 0));
-                Point far = host.PointToScreen(new Point(host.ActualWidth, host.ActualHeight));
-                int x = (int)origin.X, y = (int)origin.Y;
-                int w = (int)Math.Ceiling(far.X - origin.X);
-                int h = (int)Math.Ceiling(far.Y - origin.Y);
-                if (w <= 0 || h <= 0) return;
-
-                using var bmp = new System.Drawing.Bitmap(w, h);
-                using (var g = System.Drawing.Graphics.FromImage(bmp))
-                    g.CopyFromScreen(x, y, 0, 0, new System.Drawing.Size(w, h));
-
-                using var ms = new MemoryStream();
-                bmp.Save(ms, System.Drawing.Imaging.ImageFormat.Png);
-                ms.Position = 0;
-                var src = BitmapFrame.Create(ms,
-                    BitmapCreateOptions.None, BitmapCacheOption.OnLoad);
-                src.Freeze();
-                apply(src);
-            }
-            finally
-            {
-                NativeMethods.ShowAfterCapture(hwnd);
-            }
+            using var key = Registry.CurrentUser.OpenSubKey(@"Control Panel\Desktop");
+            if (key?.GetValue("WallPaper") is not string path || !File.Exists(path)) return null;
+            using var stream = File.OpenRead(path);
+            var image = new BitmapImage();
+            image.BeginInit();
+            image.CacheOption = BitmapCacheOption.OnLoad;
+            image.DecodePixelWidth = 1280;
+            image.StreamSource = stream;
+            image.EndInit();
+            image.Freeze();
+            return image;
         }
-        catch
-        {
-            // 桌面不可见（锁定/切换中）等：保留上一帧
-            try { NativeMethods.ShowAfterCapture(hwnd); } catch { }
-        }
+        catch { return null; } // 纯色或动态壁纸使用半透明底色
     }
 }

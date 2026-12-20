@@ -11,12 +11,14 @@
     <RootNamespace>FoldDesktop</RootNamespace>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <ApplicationIcon>Assets\app.ico</ApplicationIcon>
-    <Version>0.1.0</Version>
+    <Version>0.0.1</Version>
+    <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
     <AssemblyTitle>FoldDesktop</AssemblyTitle>
     <Product>FoldDesktop</Product>
     <!-- WFAC010：WinForms 建议改用 ApplicationHighDpiMode；本应用 DPI 以 app.manifest 的
          PerMonitorV2 为准（WPF 主导），保留 manifest 方案。 -->
     <NoWarn>$(NoWarn);WFAC010</NoWarn>
+    <DefaultItemExcludes>$(DefaultItemExcludes);public\**;publish\**</DefaultItemExcludes>
   </PropertyGroup>
 
   <ItemGroup>
@@ -27,4 +29,24 @@
     <Resource Include="Assets\app256.png" />
   </ItemGroup>
 
+  <!-- 可选的 Windows 桌面合成器。未安装 MSVC 的开发环境仍可使用 WPF 动画。 -->
+  <PropertyGroup>
+    <MotionDir>$(MSBuildProjectDirectory)\obj\motion\$(Configuration)</MotionDir>
+    <BuildMotion Condition="'$(BuildMotion)' == '' and '$(OS)' == 'Windows_NT' and Exists('$(MSBuildProgramFiles32)\Microsoft Visual Studio\Installer\vswhere.exe')">true</BuildMotion>
+  </PropertyGroup>
+  <Target Name="CompileMotion" BeforeTargets="PrepareForBuild" Condition="'$(BuildMotion)' == 'true'"
+          Inputs="Native\FoldMotion.cpp;Native\BuildMotion.cmd" Outputs="$(MotionDir)\FoldMotion.dll">
+    <MakeDir Directories="$(MotionDir)"/>
+    <Exec Command="&quot;$(MSBuildProjectDirectory)\Native\BuildMotion.cmd&quot; &quot;$(MotionDir)&quot;" IgnoreExitCode="true">
+      <Output TaskParameter="ExitCode" PropertyName="MotionBuildExitCode"/>
+    </Exec>
+    <Error Condition="'$(MotionBuildExitCode)' != '0' and '$(MotionBuildExitCode)' != '42'" Text="FoldMotion compilation failed."/>
+    <ItemGroup Condition="'$(MotionBuildExitCode)' == '42'">
+      <Content Remove="$(MotionDir)\FoldMotion.dll"/>
+    </ItemGroup>
+  </Target>
+  <ItemGroup Condition="'$(BuildMotion)' == 'true'">
+    <Content Include="$(MotionDir)\FoldMotion.dll" Link="FoldMotion.dll" CopyToOutputDirectory="PreserveNewest"
+             CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
 </Project>

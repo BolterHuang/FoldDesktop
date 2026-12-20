@@ -13,19 +13,24 @@ public static class AppScanner
                 @"Microsoft\Windows\Start Menu\Programs"),
             Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData),
                 @"Microsoft\Windows\Start Menu\Programs"),
-            Environment.GetFolderPath(Environment.SpecialFolder.Desktop),
+            Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory),
+            Environment.GetFolderPath(Environment.SpecialFolder.CommonDesktopDirectory),
         };
 
         var result = new Dictionary<string, ScannedApp>(StringComparer.OrdinalIgnoreCase);
         foreach (var root in roots)
         {
             if (!Directory.Exists(root)) continue;
-            foreach (var file in EnumerateShortcuts(root))
+            try
             {
-                string name = Path.GetFileNameWithoutExtension(file);
-                if (!result.ContainsKey(file))
-                    result[file] = new ScannedApp(name, file);
+                foreach (var file in EnumerateShortcuts(root))
+                {
+                    string name = Path.GetFileNameWithoutExtension(file);
+                    result.TryAdd(file, new ScannedApp(name, file));
+                }
             }
+            catch (IOException) { /* 扫描期间目录可能已移动。 */ }
+            catch (UnauthorizedAccessException) { }
         }
         return result.Values.OrderBy(a => a.Name, StringComparer.CurrentCultureIgnoreCase).ToList();
     }

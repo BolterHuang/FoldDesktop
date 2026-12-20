@@ -6,7 +6,6 @@ using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Media;
-using System.Windows.Media.Animation;
 using System.Windows.Media.Effects;
 using FoldDesktop.Core;
 
@@ -21,22 +20,34 @@ public partial class StackWindow : Window
     private static readonly Dictionary<string, StackWindow> Instances = new();
 
     private readonly StackModel _stack;
-    private bool _expanded;
+    private static StackWindow? _active;
+    private static System.Windows.Threading.DispatcherTimer? _desktopTimer;
+    private readonly StackWindow? _anchor;
+    private StackWindow? _panel;
+    private bool IsPanel => _anchor != null;
+    private bool IsExpanded => _active == (_anchor ?? this);
+    private bool _closed;
+    private int _backdropVersion;
     private bool _pressed;
     private bool _dragged;
     private System.Drawing.Point _pressScreen;
     private (int X, int Y) _dragOriginWin;
-    private bool _animating;
     private Geometry? _frameGeometry;
-    private (double X, double Y)? _originPos;
 
-    private StackWindow(StackModel stack)
+    private StackWindow(StackModel stack, StackWindow? anchor = null)
     {
+        _anchor = anchor;
         _stack = stack;
         InitializeComponent();
 
         Width = CollapsedW;
         Height = CollapsedH;
+        if (IsPanel)
+        {
+            Title = "FoldDesktop Panel";
+            CollapsedView.Visibility = Visibility.Collapsed;
+            ExpandedView.Visibility = Visibility.Visible;
+        }
 
         ApplyAppearance();
         BuildStackMenu();
@@ -52,21 +63,35 @@ public partial class StackWindow : Window
                 new IntPtr(ex | NativeMethods.WS_EX_NOACTIVATE));
             HwndSource.FromHwnd(hwnd)?.AddHook(WndProc);
         };
-        SizeChanged += (_, _) => RebuildFrameGeometry();
+        RootGrid.SizeChanged += (_, _) => RebuildFrameGeometry();
         Closed += (_, _) =>
         {
+            _closed = true;
+            if (IsPanel)
+            {
+                _compositor?.Dispose();
+                return;
+            }
             ConfigStore.ConfigChanged -= OnConfigChanged;
+            if (IsExpanded) Collapse();
+            FinishMotion();
+            _hideIdleWindows?.Stop();
+            if (_panel is { _closed: false }) _panel.Close();
             Instances.Remove(_stack.Id);
+            if (Instances.Count == 0) _desktopTimer?.Stop();
         };
-        ConfigStore.ConfigChanged += OnConfigChanged;
+        if (!IsPanel) ConfigStore.ConfigChanged += OnConfigChanged;
     }
 
     private const int WM_NCHITTEST = 0x0084;
+    private const int WM_MOUSEACTIVATE = 0x0021;
+    private const int WM_WINDOWPOSCHANGING = 0x0046;
+    private const int WM_WINDOWPOSCHANGED = 0x0047;
 
     /// <summary>窗格随尺寸变化重建超椭圆裁剪与描边。</summary>
     private void RebuildFrameGeometry()
     {
-        double w = ActualWidth, h = ActualHeight;
+        double w = RootGrid.ActualWidth, h = RootGrid.ActualHeight;
         if (w < 1 || h < 1) return;
         var geom = Superellipse.Create(w, h, Superellipse.RadiusFor(w, h));
         ClipHost.Clip = geom;
@@ -77,7 +102,34 @@ public partial class StackWindow : Window
     /// <summary>超椭圆轮廓之外的透明像素穿透点击（WPF 默认整窗 HTCLIENT 会挡住下层）。</summary>
     private IntPtr WndProc(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
     {
+        if (msg == WM_MOUSEACTIVATE)
+        {
+            handled = true;
+            return new IntPtr(3); // MA_NOACTIVATE：保留鼠标消息，不激活堆或面板
+        }
+        if (msg == WM_WINDOWPOSCHANGING && lParam != IntPtr.Zero)
+            DesktopLayer.PreventRaise(lParam);
+        if (msg == WM_WINDOWPOSCHANGED && lParam != IntPtr.Zero && DesktopLayer.OrderChanged(lParam))
+            QueueOrderCheck();
+        if (msg == NativeMethods.WM_INPUT && IsPanel && IsExpanded &&
+            NativeMethods.TryGetMouseDown(lParam, out var pt))
+        {
+            var root = NativeMethods.RootWindowAt(pt.X, pt.Y);
+            if (!NativeMethods.IsOwnProcess(root) && NativeMethods.WindowClassName(root) is "Progman" or "WorkerW")
+                Collapse();
+        }
+        if (msg == 0x007E || (msg == 0x001A && wParam.ToInt64() is 47 or 20))
+        {
+            DesktopLayer.Invalidate();
+            BackdropCapture.Invalidate();
+            QueueDesktopRefresh();
+        }
         if (msg != WM_NCHITTEST) return IntPtr.Zero;
+        if (IsPanel && !IsExpanded)
+        {
+            handled = true;
+            return new IntPtr(-1);
+        }
         long packed = lParam.ToInt64();
         int sx = (short)(packed & 0xFFFF);
         int sy = (short)((packed >> 16) & 0xFFFF);
@@ -87,9 +139,9 @@ public partial class StackWindow : Window
 
         // 物理像素客户区坐标 → WPF DIP（几何按 DIP 构建）
         double scale = rect.W / Width;
-        var dip = new Point(client.X / scale, client.Y / scale);
+        var dip = new Point(client.X / scale - RootGrid.Margin.Left, client.Y / scale - RootGrid.Margin.Top);
         bool inside = _frameGeometry == null
-            ? dip.X >= 0 && dip.Y >= 0 && dip.X <= Width && dip.Y <= Height
+            ? dip.X >= 0 && dip.Y >= 0 && dip.X <= RootGrid.ActualWidth && dip.Y <= RootGrid.ActualHeight
             : _frameGeometry.FillContains(dip);
         if (!inside)
         {
@@ -114,44 +166,93 @@ public partial class StackWindow : Window
         // Show 前的 SetWindowPos 会被覆盖；定位必须发生在 Show 之后（同一调用栈内，无闪烁）。
         win.Show();
         RestorePosition(win, stack);
-        ResolveOverlapOnShow(stack, win); // 堆间不重叠：历史/新建位置重叠时步进让开
-        win.CaptureBackdrop(); // 定位完成后才截背景，否则截的是级联默认位置
+        ResolveOverlapOnShow(win);
+        var placed = win.BoundsPx();
+        if (ScreenUtil.DeviceNameAt(stack.X, stack.Y) == stack.Monitor &&
+            (Math.Abs(placed.X - stack.X) > 1 || Math.Abs(placed.Y - stack.Y) > 1))
+            win.SavePosition();
+        win.CaptureBackdrop();
         DesktopLayer.Attach(win.GetHandle());
-        // WPF 可能在 Show 后的异步布局里再次挪动窗口（CW_USEDEFAULT 类竞态），
-        // Background 再钉一次原位；有位移则重截背景。
-        win.Dispatcher.BeginInvoke(
-            System.Windows.Threading.DispatcherPriority.Background,
-            new Action(() =>
-            {
-                var r = NativeMethods.GetWindowRectPhysical(win.GetHandle());
-                if (Math.Abs(r.X - stack.X) > 1 || Math.Abs(r.Y - stack.Y) > 1)
-                {
-                    NativeMethods.SetWindowPosPx(win.GetHandle(), stack.X, stack.Y);
-                    win.ClampIntoWorkArea();
-                    win.CaptureBackdrop();
-                }
-            }));
-
-        ScheduleBackdropRefills(win);
+        if (Instances.Count <= 12 && stack.Members.Count is > 0 and <= 32)
+            win.Dispatcher.InvokeAsync(win.PrepareExpansion, System.Windows.Threading.DispatcherPriority.SystemIdle);
+        if (_desktopTimer == null)
+        {
+            _desktopTimer = new System.Windows.Threading.DispatcherTimer(
+                System.Windows.Threading.DispatcherPriority.Background)
+            { Interval = TimeSpan.FromMilliseconds(1200) };
+            _desktopTimer.Tick += (_, _) => CheckDesktop();
+        }
+        _desktopTimer.Start();
     }
 
-    /// <summary>
-    /// 冷启动（尤其开机自启）时 DWM/壁纸可能尚未就绪，首拍会截到黑屏或失败且不再重试。
-    /// 1.5s / 4s / 8s 各补拍一次（幂等），等桌面就绪后自动纠正。
-    /// </summary>
-    private static void ScheduleBackdropRefills(StackWindow win)
+    private static bool _refreshQueued;
+    private void QueueDesktopRefresh()
     {
-        foreach (var seconds in new[] { 1.5, 4.0, 8.0 })
+        if (_refreshQueued) return;
+        _refreshQueued = true;
+        Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Background, new Action(() =>
         {
-            var timer = new System.Windows.Threading.DispatcherTimer(
-                System.Windows.Threading.DispatcherPriority.Background)
-            { Interval = TimeSpan.FromSeconds(seconds) };
-            timer.Tick += (_, _) =>
+            _refreshQueued = false;
+            CheckDesktop(refresh: true);
+        }));
+    }
+
+    private static bool _orderCheckQueued;
+    private void QueueOrderCheck()
+    {
+        if (_orderCheckQueued || _closed) return;
+        _orderCheckQueued = true;
+        Dispatcher.InvokeAsync(() =>
+        {
+            try { CheckWindowOrder(); }
+            finally { _orderCheckQueued = false; }
+        }, System.Windows.Threading.DispatcherPriority.Render);
+    }
+
+    private static void CheckWindowOrder()
+    {
+        if (Instances.Count == 0) return;
+        var handles = new List<IntPtr>(Instances.Count * 2);
+        foreach (var win in Instances.Values)
+        {
+            if (win._closed) continue;
+            handles.Add(win.GetHandle());
+            // 预热、展开、收回的面板共用同一窗口，隐藏时也可能夹在堆之间。
+            if (win._panel is { _closed: false } panel) handles.Add(panel.GetHandle());
+        }
+        DesktopLayer.EnsureOrder(DesktopLayer.GetIconHost(), handles);
+    }
+
+    private static void CheckDesktop(bool refresh = false)
+    {
+        foreach (var win in Instances.Values.ToArray())
+        {
+            if (refresh) win.FinishMotion();
+            if (win._preparePending && !win._pressed)
+                win.Dispatcher.InvokeAsync(win.PrepareExpansion, System.Windows.Threading.DispatcherPriority.SystemIdle);
+            win.RecoverWindow(refresh);
+            if (win.IsExpanded) win._panel?.RecoverWindow(refresh);
+        }
+        if (refresh) _active?.PositionPanel();
+        CheckWindowOrder();
+    }
+
+    private void RecoverWindow(bool refresh)
+    {
+        if (_closed || _pressed) return;
+        var hwnd = GetHandle();
+        if (hwnd == IntPtr.Zero) return;
+        bool hidden = !NativeMethods.IsWindowVisible(hwnd);
+        if (hidden) NativeMethods.RestoreWithoutActivation(hwnd);
+        if (refresh || hidden)
+        {
+            if (!IsPanel)
             {
-                timer.Stop();
-                win.CaptureBackdrop();
-            };
-            timer.Start();
+                NativeMethods.SetWindowPosPx(hwnd, _stack.X, _stack.Y);
+                ClampIntoWorkArea();
+                ResolveOverlapOnShow(this);
+            }
+            CaptureBackdrop();
         }
     }
 
@@ -202,6 +303,8 @@ public partial class StackWindow : Window
             // 模糊 0：近隐形底——alpha=1 肉眼不可见（满足“完全透明、无黑罩”），
             // 但系统对分层窗口 alpha=0 的像素会直接穿透给下层窗口（点击被桌面吃掉），
             // alpha=1 保证 hit-test 命中本窗、点击事件进 WPF。
+            _backdropVersion++;
+            BackdropImage.Background = null;
             BackdropImage.Effect = null;
             BackdropImage.Visibility = Visibility.Collapsed;
             Tint.Background = new SolidColorBrush(
@@ -230,15 +333,15 @@ public partial class StackWindow : Window
             Close();
             return;
         }
+        FinishMotion();
         ApplyAppearance();
         RefreshView();
-        if (_expanded)
+        CaptureBackdrop();
+        if (_panel != null)
         {
-            var (w, h) = ExpandedSize();
-            Width = w;
-            Height = h;
-            ClampIntoWorkArea();
-            CaptureBackdrop();
+            _panel.ApplyAppearance();
+            _panel.RefreshView();
+            if (IsExpanded) PositionPanel();
         }
     }
 
@@ -255,19 +358,32 @@ public partial class StackWindow : Window
         EmptySign.Visibility = empty ? Visibility.Visible : Visibility.Collapsed;
         FanPlate.Visibility = empty ? Visibility.Collapsed : Visibility.Visible;
 
-        FanFront.Source = n > 0 ? IconCache.Get(_stack.Members[0].Path) : null;
-        FanMid.Source = n > 1 ? IconCache.Get(_stack.Members[1].Path) : null;
-        FanBack.Source = n > 2 ? IconCache.Get(_stack.Members[2].Path) : null;
+        if (IsPanel)
+        {
+            EmptyHint.Visibility = empty ? Visibility.Visible : Visibility.Collapsed;
+            BuildMemberPanel();
+            return;
+        }
+        IconCache.Set(FanFront, n > 0 ? _stack.Members[0].OpenPath : null);
+        IconCache.Set(FanMid, n > 1 ? _stack.Members[1].OpenPath : null);
+        IconCache.Set(FanBack, n > 2 ? _stack.Members[2].OpenPath : null);
         FanMid.Visibility = n >= 2 ? Visibility.Visible : Visibility.Collapsed;
         FanBack.Visibility = n >= 3 ? Visibility.Visible : Visibility.Collapsed;
-
-        if (_expanded)
-            BuildMemberPanel();
+        // 先让各堆的封面图标加载，空闲时准备首屏成员，首次点击也能完整展开。
+        if (n > 3)
+            Dispatcher.InvokeAsync(() =>
+            {
+                if (_closed) return;
+                foreach (var member in _stack.Members.Skip(3).Take(29))
+                    _ = IconCache.GetAsync(member.OpenPath);
+            }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
     }
 
     private void BuildMemberPanel()
     {
         MemberPanel.Children.Clear();
+        _selectedItem = null;
+        _lastClickedMember = null;
         foreach (var member in _stack.Members)
         {
             var item = new Grid
@@ -277,8 +393,11 @@ public partial class StackWindow : Window
                 Margin = new Thickness(4),
                 Tag = member,
                 Cursor = Cursors.Hand,
+                // 必须有背景才能整格命中：否则图标/名字以外的格子空处会穿透到外层，
+                // 被当成「点击框体空白」把堆收起（双击点偏一点就打不开）
+                Background = Brushes.Transparent,
             };
-            item.ToolTip = member.Path;
+            item.ToolTip = member.OpenPath;
 
             var icon = new Image
             {
@@ -287,8 +406,8 @@ public partial class StackWindow : Window
                 HorizontalAlignment = HorizontalAlignment.Center,
                 VerticalAlignment = VerticalAlignment.Top,
                 Margin = new Thickness(0, 4, 0, 0),
-                Source = IconCache.Get(member.Path),
             };
+            IconCache.Set(icon, member.OpenPath);
             var name = new TextBlock
             {
                 Text = VirtualShellItems.MemberDisplayName(member.Path),
@@ -304,162 +423,167 @@ public partial class StackWindow : Window
             item.Children.Add(icon);
             item.Children.Add(name);
 
-            item.MouseLeftButtonUp += (_, e) =>
+            item.MouseLeftButtonDown += (_, e) =>
             {
-                // 单击即打开（设计初衷：点击图标=启动）。
-                // 双击时第一次 Up 的 ClickCount=1 已启动，第二次 Up(=2) 忽略——不会重复启动。
-                if (e.ClickCount == 1)
+                // 桌面同款：双击的第二下按下就打开（有的输入路径只在 Down 上报 ClickCount=2）
+                if (e.ClickCount == 2)
                 {
                     e.Handled = true;
-                    Launch(member);
+                    TryOpenMember(member);
                 }
+            };
+            item.MouseLeftButtonUp += (_, e) =>
+            {
+                var cp = System.Windows.Forms.Cursor.Position;
+                var pos = new Point(cp.X, cp.Y);
+                if (e.ClickCount == 2 || IsManualDoubleClick(member, pos))
+                {
+                    e.Handled = true;
+                    ClearSelection();
+                    TryOpenMember(member);
+                    return;
+                }
+                SelectItem(item);
             };
             item.MouseRightButtonUp += (_, e) =>
             {
                 e.Handled = true;
+                SelectItem(item);
                 ShowMemberMenu(item, member);
             };
             MemberPanel.Children.Add(item);
         }
     }
 
-    // ---------- 展开 / 收起 ----------
+    // ---------- 单击选中 / 双击打开 ----------
 
-    private (double W, double H) ExpandedSize()
+    private Grid? _selectedItem;
+    private StackMember? _lastClickedMember;
+    private Point _lastClickPos;   // 屏幕物理像素
+    private long _lastClickMs;
+    private long _lastOpenMs;
+
+    private static readonly SolidColorBrush SelectedBrush =
+        new(System.Windows.Media.Color.FromArgb(0x33, 0xFF, 0xFF, 0xFF));
+
+    /// <summary>系统双击时间/容差内的同一成员再次单击 = 双击（WPF ClickCount 不可靠时的兜底）。</summary>
+    private bool IsManualDoubleClick(StackMember member, Point pos)
     {
-        int n = _stack.Members.Count;
-        if (n == 0) return (300, 160);
-        int cols = Math.Min(4, n);
-        int rows = (n + cols - 1) / cols;
-        double w = 14 * 2 + cols * 104;
-        double h = 14 + 38 + rows * 104 + 14;
-        return (Math.Max(w, 240), h);
+        long now = Environment.TickCount64;
+        var (timeMs, tolX, tolY) = NativeMethods.DoubleClickSettings();
+        // 容差放宽到 4 倍：比系统矩形更宽容，点偏几像素也能算同一次双击
+        bool hit = _lastClickedMember == member
+            && now - _lastClickMs <= timeMs
+            && Math.Abs(pos.X - _lastClickPos.X) <= tolX * 4
+            && Math.Abs(pos.Y - _lastClickPos.Y) <= tolY * 4;
+        _lastClickedMember = member;
+        _lastClickPos = pos;
+        _lastClickMs = now;
+        return hit;
     }
+
+    /// <summary>同一次双击手势可能在 Down 和 Up 都命中，只允许真正启动一次。</summary>
+    private void TryOpenMember(StackMember member)
+    {
+        long now = Environment.TickCount64;
+        if (now - _lastOpenMs < 500) return;
+        _lastOpenMs = now;
+        _lastClickedMember = null;
+        OpenMember(member);
+    }
+
+    private void SelectItem(Grid item)
+    {
+        if (_selectedItem == item) return;
+        if (_selectedItem is Grid prev) prev.Background = Brushes.Transparent;
+        item.Background = SelectedBrush;
+        _selectedItem = item;
+    }
+
+    private void ClearSelection()
+    {
+        if (_selectedItem is Grid prev) prev.Background = Brushes.Transparent;
+        _selectedItem = null;
+    }
+
+    // ---------- 展开 / 收起 ----------
 
     private void ToggleExpand()
     {
-        if (_animating) return;
-        if (_expanded) Collapse(); else Expand();
-    }
-
-    private void Expand()
-    {
-        _expanded = true;
-        // 展开即置顶：旁边的堆/普通窗口都不再压住展开内容与操作（收起时 Attach 回桌面层并自动降级）
-        NativeMethods.SetWindowTopmost(GetHandle(), true);
-        // 记录收起态原位：放在屏幕边缘的堆，展开时会被钳进工作区，
-        // 收起后必须回到这里（否则位置越展越飘）
-        var r = NativeMethods.GetWindowRectPhysical(GetHandle());
-        _originPos = (r.X, r.Y);
-        BuildMemberPanel();
-        CollapsedView.Visibility = Visibility.Collapsed;
-        ExpandedView.Visibility = Visibility.Visible;
-        var (w, h) = ExpandedSize();
-        // 贴底向上翻、贴右向左翻：展开目标位必须让整个展开态落在工作区内
-        var target = ComputeExpandedPos(r, w, h);
-        AnimateSize(w, h, target);
-    }
-
-    private void Collapse()
-    {
-        if (!_expanded) return;
-        _expanded = false;
-        ExpandedView.Visibility = Visibility.Collapsed;
-        CollapsedView.Visibility = Visibility.Visible;
-        // 收起时位置同步动画回展开前原位（不再等动画结束瞬移）
-        AnimateSize(CollapsedW, CollapsedH, _originPos);
-    }
-
-    /// <summary>展开目标位：保持收起态原点，必要时向左/上让位，使展开矩形完整落在当前屏工作区内。</summary>
-    private (double X, double Y) ComputeExpandedPos(
-        (double X, double Y, double W, double H) origin, double toWDip, double toHDip)
-    {
-        if (origin.W <= 0 || Width <= 0) return (origin.X, origin.Y);
-        double scale = origin.W / Width;
-        double wPx = toWDip * scale, hPx = toHDip * scale;
-        var area = ScreenUtil.WorkAreaAt(origin.X + origin.W / 2, origin.Y + origin.H / 2);
-        double dx = Math.Max(0, origin.X + wPx - area.Right);
-        double dy = Math.Max(0, origin.Y + hPx - area.Bottom);
-        double x = Math.Max(area.Left, origin.X - dx);
-        double y = Math.Max(area.Top, origin.Y - dy);
-        return (x, y);
-    }
-
-    private void AnimateSize(double toW, double toH, (double X, double Y)? targetPos)
-    {
-        _animating = true;
-        var ease = new QuadraticEase { EasingMode = EasingMode.EaseOut };
-        var dur = TimeSpan.FromMilliseconds(200);
-
-        var animW = new DoubleAnimation(toW, dur) { EasingFunction = ease };
-        var animH = new DoubleAnimation(toH, dur) { EasingFunction = ease };
-
-        DoubleAnimation? animX = null, animY = null;
-        if (targetPos is { } target)
+        if (IsExpanded) { Collapse(); return; }
+        // A → B → A 时保留 A 正在回收的图标，切回后从当前帧接着展开。
+        if (_folding == this) _folding = null;
+        else _folding?.FinishMotion();
+        _panel ??= new StackWindow(_stack, this);
+        _panel.ClearSelection();
+        _panel._lastClickedMember = null;
+        if (!_inMotion)
         {
-            var rect = NativeMethods.GetWindowRectPhysical(GetHandle());
-            if (rect.W > 0 && Width > 0)
-            {
-                double scale = rect.W / Width;
-                // Left/Top 动画走 WPF DIP（同一屏内换算一致），与尺寸动画同拍
-                animX = new DoubleAnimation(Left + (target.X - rect.X) / scale, dur)
-                { EasingFunction = ease };
-                animY = new DoubleAnimation(Top + (target.Y - rect.Y) / scale, dur)
-                { EasingFunction = ease };
-            }
+            _panel.RootGrid.Opacity = 0;
+            _panel.MemberScroll.ScrollToTop();
         }
+        // 先准备新面板，避免旧堆已收完，新窗口还在等待首次布局。
+        if (!_inMotion) PositionPanel();
+        _active?.Collapse(switching: true);
+        _active = this;
+        ActiveMark.Visibility = Visibility.Visible;
+        NativeMethods.ListenForOutsideClicks(_panel.GetHandle());
+        AnimateStack();
+    }
 
-        animH.Completed += (_, _) =>
+    private void PositionPanel(bool prepare = false)
+    {
+        if (_panel == null || _closed) return;
+        var anchor = BoundsPx();
+        var work = ScreenUtil.WorkAreaAt(anchor.X + anchor.Width / 2, anchor.Y + anchor.Height / 2);
+        var area = new Rect(work.X, work.Y, work.Width, work.Height);
+        var others = Instances.Values.Where(w => w != this).Select(w => w.BoundsPx()).ToArray();
+        double scale = VisualTreeHelper.GetDpi(this).DpiScaleX;
+        var target = LayoutSnapper.PlacePanel(anchor, area, others, _stack.Members.Count, scale);
+        FoldBadge.RenderTransformOrigin = new Point(0.5, 0.5);
+        FoldBadge.RenderTransform = new RotateTransform(target.Bottom <= anchor.Top ? 0 :
+            target.Top >= anchor.Bottom ? 180 : target.Right <= anchor.Left ? -90 : 90);
+        _panel.SetPanelBounds(target, anchor, scale, prepare);
+        if (!prepare) _panel.CaptureBackdrop();
+    }
+
+    private Rect BoundsPx()
+    {
+        var r = NativeMethods.GetWindowRectPhysical(GetHandle());
+        if (!IsPanel) return new Rect(r.X, r.Y, r.W, r.H);
+        var margin = RootGrid.Margin;
+        double scale = VisualTreeHelper.GetDpi(this).DpiScaleX;
+        return new Rect(r.X + Math.Round(margin.Left * scale), r.Y + Math.Round(margin.Top * scale),
+            Math.Max(0, r.W - Math.Round((margin.Left + margin.Right) * scale)),
+            Math.Max(0, r.H - Math.Round((margin.Top + margin.Bottom) * scale)));
+    }
+
+    private void Collapse(bool switching = false)
+    {
+        if (!IsExpanded) return;
+        var anchor = _active!;
+        _active = null;
+        NativeMethods.ListenForOutsideClicks(IntPtr.Zero);
+        anchor.ActiveMark.Visibility = Visibility.Collapsed;
+        if (anchor._panel is { _closed: false } panel)
         {
-            _animating = false;
-            // 幂等钉正：动画目标即最终值（尺寸+位置），防止最后一帧下发丢失
-            if (targetPos is { } t)
-                NativeMethods.SetWindowPosPx(GetHandle(), t.X, t.Y);
-            SyncHwndSize();
-            ClampIntoWorkArea();
-            if (!_expanded && _originPos is { } origin)
-                SavePosition(); // 收起已回到原位，写盘
-            // 延后一帧再截背景：同帧 hide/截屏/show 会把尚未落到 HWND 的最终尺寸盖回旧值
-            Dispatcher.BeginInvoke(
-                System.Windows.Threading.DispatcherPriority.Background,
-                new Action(() =>
-                {
-                    SyncHwndSize();
-                    if (targetPos is { } t2)
-                        NativeMethods.SetWindowPosPx(GetHandle(), t2.X, t2.Y);
-                    CaptureBackdrop();
-                    // 收起：Attach 回桌面层级（插到图标层上方会同时清除 TOPMOST）；
-                    // 展开：保持置顶，不拉回桌面层
-                    if (!_expanded)
-                        DesktopLayer.Attach(GetHandle());
-                }));
-        };
-
-        BeginAnimation(WidthProperty, animW);
-        BeginAnimation(HeightProperty, animH);
-        if (animX != null) BeginAnimation(LeftProperty, animX);
-        if (animY != null) BeginAnimation(TopProperty, animY);
+            panel.ClearSelection();
+            panel._pressed = panel._dragged = false;
+            panel.RootGrid.ReleaseMouseCapture();
+            if (_folding != null && _folding != anchor) _folding.FinishMotion();
+            anchor.AnimateStack(switching);
+        }
     }
 
     private void ClampIntoWorkArea()
     {
-        var rect = NativeMethods.GetWindowRectPhysical(GetHandle());
-        var (x, y) = ScreenUtil.ClampToWorkArea(rect.X, rect.Y, rect.W, rect.H);
-        if (Math.Abs(x - rect.X) > 1 || Math.Abs(y - rect.Y) > 1)
+        var rect = BoundsPx();
+        var (x, y) = ScreenUtil.ClampToWorkArea(rect.X, rect.Y, rect.Width, rect.Height);
+        if (IsPanel)
+            SetPanelBounds(new Rect(x, y, rect.Width, rect.Height), _anchor!.BoundsPx(),
+                VisualTreeHelper.GetDpi(this).DpiScaleX, false);
+        else if (Math.Abs(x - rect.X) > 1 || Math.Abs(y - rect.Y) > 1)
             NativeMethods.SetWindowPosPx(GetHandle(), x, y);
-    }
-
-    /// <summary>
-    /// 动画收尾强制对齐：最后一帧的 HWND resize 偶发丢失（WPF 属性已到目标值、
-    /// 系统窗口尺寸却停在旧值，表现为收起后框体变长）。以宽度推 DPI 后显式设尺寸。
-    /// </summary>
-    private void SyncHwndSize()
-    {
-        if (Width <= 0 || Height <= 0) return;
-        var rect = NativeMethods.GetWindowRectPhysical(GetHandle());
-        if (rect.W <= 0) return;
-        double scale = rect.W / Width;
-        NativeMethods.SetWindowSizePx(GetHandle(), Width * scale, Height * scale);
     }
 
     // ---------- 鼠标：单击展开 / 拖动移动 ----------
@@ -468,16 +592,24 @@ public partial class StackWindow : Window
     {
         RootGrid.DragOver += HandleDragOver;
         RootGrid.Drop += HandleDrop;
-        CollapseButton.Click += (_, _) =>
+        if (IsPanel)
         {
-            if (!_animating) Collapse();
+            // 已落位的动画图层不影响选择和双击，保留到下一次收起。
+            RootGrid.PreviewMouseDown += (_, _) => { if (_anchor!._inMotion) _anchor.FinishMotion(); };
+            RootGrid.PreviewMouseWheel += (_, _) => { if (_anchor!._inMotion) _anchor.FinishMotion(); };
+        }
+        CollapseButton.Click += (_, _) => Collapse();
+        RootGrid.LostMouseCapture += (_, e) =>
+        {
+            if (e.OriginalSource == RootGrid) _pressed = _dragged = false;
         };
 
         RootGrid.PreviewMouseLeftButtonDown += (_, e) =>
         {
-                if (_animating) { e.Handled = true; return; }
+            // 成员优先：交给成员自己的单击/双击逻辑（动画中也允许点成员）
             if (FindAncestor<Button>(e.OriginalSource as DependencyObject) != null) return;
             if (FindMember(e.OriginalSource as DependencyObject) != null) return;
+            if (FindAncestor<System.Windows.Controls.Primitives.ScrollBar>(e.OriginalSource as DependencyObject) != null) return;
             _pressed = true;
             _dragged = false;
             _pressScreen = System.Windows.Forms.Cursor.Position;
@@ -503,18 +635,24 @@ public partial class StackWindow : Window
                 double dx0 = now.X - _pressScreen.X, dy0 = now.Y - _pressScreen.Y;
                 if (Math.Sqrt(dx0 * dx0 + dy0 * dy0) <= DragThresholdPx) return;
                 _dragged = true;
+                if (IsPanel)
+                    _anchor!.FinishMotion(); // 拖动面板会改变收起路径的起点
+                else
+                {
+                    _active?.Collapse();
+                    _folding?.FinishMotion();
+                }
             }
             // 手动跟手拖动：不用 WPF DragMove（它走 WM_NCLBUTTONDOWN/HTCAPTION 系统循环，
             // 在 WS_EX_NOACTIVATE + 无边框窗口上不可靠）。SetWindowPosPx 不改 z 序不抢激活。
             double dx = now.X - _pressScreen.X, dy = now.Y - _pressScreen.Y;
             double px = _dragOriginWin.X + dx, py = _dragOriginWin.Y + dy;
-            if (!_expanded)
+            if (!IsPanel)
             {
-                // 收起态拖动：堆间吸附 + 不允许重叠（展开态是临时置顶视图，除外）
                 var rect = NativeMethods.GetWindowRectPhysical(GetHandle());
                 double scale = Width > 0 && rect.W > 0 ? rect.W / Width : 1.0;
                 double w = CollapsedW * scale, h = CollapsedH * scale;
-                (px, py) = LayoutSnapper.SnapAndAvoid(px, py, w, h, OtherStackRects(w, h));
+                (px, py) = LayoutSnapper.SnapAndAvoid(px, py, w, h, OtherStackRects());
             }
             NativeMethods.SetWindowPosPx(GetHandle(), px, py);
         };
@@ -526,6 +664,13 @@ public partial class StackWindow : Window
                 _pressed = false;
                 return;
             }
+            // 点在成员栅格的格缝/边距上（双击点偏了）：忽略，不要误收起
+            if (!_dragged && InMemberGridArea(e))
+            {
+                _pressed = false;
+                RootGrid.ReleaseMouseCapture();
+                return;
+            }
             bool wasDrag = _pressed && _dragged;
             bool wasClick = _pressed && !_dragged;
             _pressed = false;
@@ -534,7 +679,7 @@ public partial class StackWindow : Window
             if (wasDrag)
             {
                 ClampIntoWorkArea();
-                SavePosition();
+                if (!IsPanel) SavePosition();
                 CaptureBackdrop();
             }
             else if (wasClick)
@@ -546,6 +691,7 @@ public partial class StackWindow : Window
 
     private void SavePosition()
     {
+        ResolveOverlapOnShow(this);
         var rect = NativeMethods.GetWindowRectPhysical(GetHandle());
         _stack.X = rect.X;
         _stack.Y = rect.Y;
@@ -553,59 +699,20 @@ public partial class StackWindow : Window
         ConfigStore.SaveStacks();
     }
 
-    /// <summary>其他堆的收起存档矩形（物理像素；同屏近似同一 scale）。</summary>
-    private List<Rect> OtherStackRects(double w, double h)
+    private List<Rect> OtherStackRects() =>
+        Instances.Values.Where(w => w != this).Select(w => w.BoundsPx()).ToList();
+
+    // 只考虑已定位的真实窗口。拔掉副屏或改变缩放时，不能用已经出界的存档坐标避让。
+    private static void ResolveOverlapOnShow(StackWindow win)
     {
-        var list = new List<Rect>();
-        foreach (var s in ConfigStore.Stacks)
-        {
-            if (s.Id == _stack.Id) continue;
-            list.Add(new Rect(s.X, s.Y, w, h));
-        }
-        return list;
-    }
-
-    /// <summary>
-    /// 显示前防重叠：历史数据/新堆与其他堆的收起矩形相交时，向右下步进找空位并写回。
-    /// 展开态是临时置顶视图，不参与——这里约束的都是收起存档位。
-    /// </summary>
-    private static void ResolveOverlapOnShow(StackModel stack, StackWindow win)
-    {
-        var rect = NativeMethods.GetWindowRectPhysical(win.GetHandle());
-        if (rect.W <= 0 || win.Width <= 0) return;
-        double scale = rect.W / win.Width;
-        double w = CollapsedW * scale, h = CollapsedH * scale;
-
-        var others = new List<Rect>();
-        foreach (var s in ConfigStore.Stacks)
-            if (s.Id != stack.Id)
-                others.Add(new Rect(s.X, s.Y, w, h));
-        if (others.Count == 0) return;
-
-        double x = stack.X, y = stack.Y;
-        if (!others.Any(o => LayoutSnapper.StrictOverlap(new Rect(x, y, w, h), o)))
-            return;
-
-        var area = ScreenUtil.WorkAreaAt(x + w / 2, y + h / 2);
-        double step = 48 * scale;
-        for (int i = 0; i < 60; i++)
-        {
-            if (!others.Any(o => LayoutSnapper.StrictOverlap(new Rect(x, y, w, h), o)))
-                break;
-            x += step;
-            if (x + w > area.Right) { x = area.Left + 8; y += step; }
-            if (y + h > area.Bottom) { y = area.Top + 8; }
-        }
-        x = Math.Min(Math.Max(x, area.Left), Math.Max(area.Left, area.Right - w));
-        y = Math.Min(Math.Max(y, area.Top), Math.Max(area.Top, area.Bottom - h));
-
-        if (Math.Abs(x - stack.X) > 1 || Math.Abs(y - stack.Y) > 1)
-        {
-            stack.X = x;
-            stack.Y = y;
-            NativeMethods.SetWindowPosPx(win.GetHandle(), x, y);
-            ConfigStore.SaveStacks();
-        }
+        var rect = win.BoundsPx();
+        if (rect.Width < 1 || rect.Height < 1) return;
+        var others = Instances.Values.Where(w => w != win).Select(w => w.BoundsPx()).ToArray();
+        if (!others.Any(r => LayoutSnapper.StrictOverlap(rect, r))) return;
+        var area = ScreenUtil.WorkAreaAt(rect.X + rect.Width / 2, rect.Y + rect.Height / 2);
+        var (x, y) = LayoutSnapper.PlaceExpanded(rect.X, rect.Y, rect.Width, rect.Height,
+            LayoutSnapper.GapPx, new Rect(area.X, area.Y, area.Width, area.Height), others);
+        NativeMethods.SetWindowPosPx(win.GetHandle(), x, y);
     }
 
     private static T? FindAncestor<T>(DependencyObject? current) where T : DependencyObject
@@ -629,14 +736,25 @@ public partial class StackWindow : Window
         return null;
     }
 
-    // ---------- 背景截屏模糊 ----------
-
-    private void CaptureBackdrop()
+    /// <summary>点击是否落在成员栅格区域内（含格子之间的缝与边距）。</summary>
+    private bool InMemberGridArea(MouseButtonEventArgs e)
     {
-        if (ActualWidth < 10 || ActualHeight < 10) return;
-        // 无模糊（深色实心底）时不依赖截屏，跳过隐藏/截屏开销
-        if ((_stack.BlurRadius ?? ConfigStore.Settings.BlurRadius) <= 0) return;
-        BackdropCapture.Capture(this, BackdropHost, src => BackdropImage.Source = src);
+        if (!IsPanel || MemberPanel.ActualWidth <= 0 || MemberPanel.ActualHeight <= 0)
+            return false;
+        var p = e.GetPosition(MemberPanel);
+        return p.X >= 0 && p.Y >= 0
+            && p.X <= MemberPanel.ActualWidth && p.Y <= MemberPanel.ActualHeight;
+    }
+
+    private async void CaptureBackdrop()
+    {
+        if (_closed || !IsVisible || BackdropImage.Visibility != Visibility.Visible) return;
+        int version = ++_backdropVersion;
+        var bounds = BoundsPx();
+        double padding = 72 * VisualTreeHelper.GetDpi(this).DpiScaleX;
+        bounds.Inflate(padding, padding);
+        var brush = await BackdropCapture.GetAsync(bounds);
+        if (!_closed && version == _backdropVersion) BackdropImage.Background = brush;
     }
 
     // ---------- 菜单 ----------
@@ -686,7 +804,7 @@ public partial class StackWindow : Window
         {
             foreach (var item in StackMenu.Items.OfType<MenuItem>())
                 if (item.Tag as string == "toggle")
-                    item.Header = _expanded ? "收起" : "展开";
+                    item.Header = IsExpanded ? "收起" : "展开";
         };
     }
 
@@ -704,7 +822,30 @@ public partial class StackWindow : Window
             Placement = PlacementMode.MousePoint,
             PlacementTarget = placementTarget,
         };
-        menu.Items.Add(MakeMenuItem("打开", (_, _) => Launch(member)));
+        menu.Items.Add(MakeMenuItem("打开", (_, _) => OpenMember(member)));
+        if (!VirtualShellItems.IsShellPath(member.Path))
+        {
+            menu.Items.Add(MakeMenuItem("重新指定启动文件…", (_, _) =>
+            {
+                var dialog = new Microsoft.Win32.OpenFileDialog
+                {
+                    Title = "选择新的启动文件（原来收纳的文件会保留）",
+                    DereferenceLinks = false,
+                    Filter = "程序和快捷方式|*.exe;*.lnk;*.url|所有文件|*.*"
+                };
+                if (dialog.ShowDialog(this) != true) return;
+                member.LaunchPath = dialog.FileName;
+                ConfigStore.SaveStacks();
+                ConfigStore.RaiseChanged();
+            }));
+            if (member.LaunchPath != null)
+                menu.Items.Add(MakeMenuItem("恢复原启动文件", (_, _) =>
+                {
+                    member.LaunchPath = null;
+                    ConfigStore.SaveStacks();
+                    ConfigStore.RaiseChanged();
+                }));
+        }
         menu.Items.Add(MakeMenuItem("移出堆叠", (_, _) =>
         {
             try { StoreManager.RestoreMember(ConfigStore.Root, _stack, member); }
@@ -732,115 +873,98 @@ public partial class StackWindow : Window
     }
 
 
-    private static void Launch(StackMember member)
+    /// <summary>启动成员；设置开启时启动成功后自动收起本堆。</summary>
+    private async void OpenMember(StackMember member)
     {
         try
         {
-            if (VirtualShellItems.IsShellPath(member.Path))
-            {
-                var (exe, args) = VirtualShellItems.LaunchCommand(member.Path);
-                Process.Start(new ProcessStartInfo(exe, args) { UseShellExecute = true });
-                return;
-            }
-            Process.Start(new ProcessStartInfo(member.Path) { UseShellExecute = true });
+            string path = member.OpenPath;
+            await Task.Run(() => Process.Start(ShortcutResolver.StartInfo(path))?.Dispose());
+            if (!_closed && IsExpanded && ConfigStore.Settings.AutoCollapseOnOpen) Collapse();
         }
         catch (Exception ex)
         {
-            MessageBox.Show($"无法启动 {Path.GetFileName(member.Path)}：\n{ex.Message}",
+            MessageBox.Show($"无法启动 {Path.GetFileName(member.Path)}\n{ex.Message}",
                 "FoldDesktop", MessageBoxButton.OK, MessageBoxImage.Warning);
         }
     }
 
     // ---------- 拖放 ----------
 
+    private static string[] DropFiles(DragEventArgs e)
+    {
+        try
+        {
+            return e.Data.GetData(DataFormats.FileDrop, false) as string[] ?? [];
+        }
+        catch (System.Runtime.InteropServices.COMException) { return []; }
+    }
+
     private void HandleDragOver(object sender, DragEventArgs e)
     {
-        if (!e.Data.GetDataPresent(DataFormats.FileDrop))
-        {
-            // 系统虚拟项（此电脑/回收站…）：以引用形式接收
-            e.Effects = VirtualShellItems.TryResolve(e.Data, out _) ? DragDropEffects.Copy : DragDropEffects.None;
-            e.Handled = true;
-            return;
-        }
-        var files = (string[])e.Data.GetData(DataFormats.FileDrop)!;
-        // 预览效果与终态一致：只有全部文件都会被移动时才提示 Move
-        e.Effects = files.Length > 0 && files.All(StoreManager.IsOnDesktop)
-            ? DragDropEffects.Move
-            : DragDropEffects.Copy;
         e.Handled = true;
+        var files = DropFiles(e);
+        var roots = StoreManager.DesktopRoots();
+        var effect = files.Length > 0
+            ? (files.All(f => StoreManager.IsOnDesktop(f, roots)) ? DragDropEffects.Move : DragDropEffects.Copy)
+            : (VirtualShellItems.TryResolve(e.Data, out _) ? DragDropEffects.Copy : DragDropEffects.None);
+        e.Effects = effect & e.AllowedEffects;
     }
 
     private void HandleDrop(object sender, DragEventArgs e)
     {
-        if (!e.Data.GetDataPresent(DataFormats.FileDrop))
+        e.Handled = true;
+        e.Effects = DragDropEffects.None;
+        var files = DropFiles(e);
+        if (files.Length == 0)
         {
-            if (VirtualShellItems.TryResolve(e.Data, out var shellPath)
-                && !_stack.Members.Any(m => string.Equals(m.Path, shellPath, StringComparison.OrdinalIgnoreCase)))
-            {
-                _stack.Members.Add(new StackMember { Kind = "ref", Path = shellPath });
-                ConfigStore.SaveStacks();
-                ConfigStore.RaiseChanged();
-            }
+            if (!VirtualShellItems.TryResolve(e.Data, out var shellPath) ||
+                _stack.Members.Any(m => string.Equals(m.Path, shellPath, StringComparison.OrdinalIgnoreCase))) return;
+            _stack.Members.Add(new StackMember { Path = shellPath });
+            ConfigStore.SaveStacks();
+            ConfigStore.RaiseChanged();
             e.Effects = DragDropEffects.Copy;
-            e.Handled = true;
             return;
         }
-        var files = (string[])e.Data.GetData(DataFormats.FileDrop)!;
-        int moved = 0, referenced = 0;
+
+        var roots = StoreManager.DesktopRoots();
         var errors = new List<string>();
-
-        foreach (var file in files)
-        {
-            bool known = _stack.Members.Any(m =>
-                string.Equals(m.Path, file, StringComparison.OrdinalIgnoreCase) ||
-                string.Equals(m.OriginalPath, file, StringComparison.OrdinalIgnoreCase));
-            if (known) continue;
-
-            if (StoreManager.IsOnDesktop(file))
-            {
-                try
-                {
-                    var member = StoreManager.MoveFileIntoStack(ConfigStore.Root, _stack, file);
-                    if (member != null) { _stack.Members.Add(member); moved++; }
-                }
-                catch (Exception ex) { errors.Add($"{Path.GetFileName(file)}：{ex.Message}"); }
-            }
-            else
-            {
-                _stack.Members.Add(new StackMember { Kind = "ref", Path = file });
-                referenced++;
-            }
-        }
-
-        bool allMoved = moved > 0 && referenced == 0 && errors.Count == 0;
-        if (allMoved)
+        int moved = 0, referenced = 0;
+        foreach (var file in files.Distinct(StringComparer.OrdinalIgnoreCase))
         {
             try
             {
-                // 告诉源（资源管理器）"移动已由目标完成"，避免它对已移走的源文件再删一遍
-                e.Data.SetData("Performed DropEffect",
-                    new MemoryStream(BitConverter.GetBytes((int)DragDropEffects.Move)));
-                e.Effects = DragDropEffects.Move;
+                bool desktop = StoreManager.IsOnDesktop(file, roots);
+                if (desktop && !e.AllowedEffects.HasFlag(DragDropEffects.Move))
+                    throw new IOException("来源不允许移动，未收纳。");
+                if (!StoreManager.Add(ConfigStore.Root, _stack, file, roots, ConfigStore.SaveStacks)) continue;
+                if (desktop) moved++;
+                else referenced++;
             }
-            catch { e.Effects = DragDropEffects.Copy; }
+            catch (Exception ex)
+            {
+                errors.Add($"{Path.GetFileName(file)}：{ex.Message}");
+            }
         }
-        else
+        if (moved == files.Length)
         {
-            e.Effects = DragDropEffects.Copy;
+            // Shell 优化移动：目标已移走源文件。不能返回 MOVE 让源再次删除。
+            try
+            {
+                e.Data.SetData("Performed DropEffect", new MemoryStream(BitConverter.GetBytes(0)));
+                e.Data.SetData("Logical Performed DropEffect",
+                    new MemoryStream(BitConverter.GetBytes((int)DragDropEffects.Move)));
+            }
+            catch { /* 部分拖放源仅允许读取。返回 NONE 仍能防止源端重复删除。 */ }
         }
-        e.Handled = true;
+        else if (referenced > 0)
+            e.Effects = DragDropEffects.Copy & e.AllowedEffects;
 
-        ConfigStore.SaveStacks();
-        RefreshView();
-        if (_expanded)
+        if (moved + referenced > 0)
         {
-            var (w, h) = ExpandedSize();
-            Width = w;
-            Height = h;
-            ClampIntoWorkArea();
-            CaptureBackdrop();
+            IconCache.Clear();
+            ConfigStore.RaiseChanged();
         }
-
         if (errors.Count > 0)
             MessageBox.Show(string.Join("\n", errors), "部分文件未能收纳",
                 MessageBoxButton.OK, MessageBoxImage.Warning);

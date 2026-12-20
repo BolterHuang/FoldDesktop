@@ -12,7 +12,7 @@ public static class StoreManager
     public static string MoveInto(string sourcePath, string destDir)
     {
         Directory.CreateDirectory(destDir);
-        string dest = UniqueDestination(destDir, Path.GetFileName(sourcePath));
+        string dest = UniqueDestination(destDir, Path.GetFileName(Path.TrimEndingDirectorySeparator(sourcePath)));
         MoveSafe(sourcePath, dest);
         return dest;
     }
@@ -32,33 +32,47 @@ public static class StoreManager
         }
     }
 
-    /// <summary>跨卷回退：File.Move 抛 IOException 时 复制+删除。</summary>
+    // File.Move 在 Windows 跨卷时可能已经复制成功但没有删除源文件。
+    // 同卷仅重命名，跨卷显式复制并验证删除。不对被锁定的文件做无条件复制。
     public static void MoveSafe(string sourcePath, string destPath)
     {
-        try
+        bool directory = Directory.Exists(sourcePath);
+        if (directory)
+        {
+            Directory.Move(sourcePath, destPath);
+            return;
+        }
+        if (string.Equals(Path.GetPathRoot(Path.GetFullPath(sourcePath)),
+            Path.GetPathRoot(Path.GetFullPath(destPath)), StringComparison.OrdinalIgnoreCase))
         {
             File.Move(sourcePath, destPath);
         }
-        catch (IOException)
+        else
         {
             File.Copy(sourcePath, destPath, overwrite: false);
-            File.Delete(sourcePath);
+            try { File.Delete(sourcePath); }
+            catch
+            {
+                File.Delete(destPath);
+                throw;
+            }
         }
+        if (File.Exists(sourcePath) || !File.Exists(destPath))
+            throw new IOException("移动未完成，请检查源文件和收纳目录。");
     }
 
     /// <summary>把 store 内文件还原到 originalPath；原路径被占用则在同目录改名还原。</summary>
     public static void Restore(string storePath, string originalPath)
     {
-        if (!File.Exists(storePath)) return;
-        Directory.CreateDirectory(Path.GetDirectoryName(originalPath)!);
-        string dest = File.Exists(originalPath)
-            ? UniqueDestination(Path.GetDirectoryName(originalPath)!, Path.GetFileName(originalPath))
-            : originalPath;
+        if (!Path.Exists(storePath)) return;
+        string dir = Path.GetDirectoryName(originalPath)!;
+        Directory.CreateDirectory(dir);
+        string dest = UniqueDestination(dir, Path.GetFileName(originalPath));
         MoveSafe(storePath, dest);
     }
 
-    /// <summary>移入并登记 moved 成员；失败返回 null（不登记）。</summary>
-    public static StackMember? MoveFileIntoStack(string root, StackModel stack, string sourcePath)
+    /// <summary>移动成功才返回可登记的成员。</summary>
+    public static StackMember MoveFileIntoStack(string root, StackModel stack, string sourcePath)
     {
         string storePath = MoveInto(sourcePath, StoreDir(root, stack.Id));
         return new StackMember
@@ -72,7 +86,16 @@ public static class StoreManager
     public static void RestoreMember(string root, StackModel stack, StackMember member)
     {
         if (member.Kind == "moved" && !string.IsNullOrEmpty(member.OriginalPath))
-            Restore(member.Path, member.OriginalPath);
+        {
+            try { Restore(member.Path, member.OriginalPath); }
+            catch (UnauthorizedAccessException) when (IsPublicDesktop(member.OriginalPath))
+            {
+                // 普通用户经常可以移出公共桌面，但没有在该目录新建文件的权限。
+                var desktop = Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory);
+                if (string.IsNullOrEmpty(desktop)) throw;
+                Restore(member.Path, Path.Combine(desktop, Path.GetFileName(member.OriginalPath)));
+            }
+        }
     }
 
     /// <summary>还原全部 moved 成员；返回失败数（失败成员保留登记，文件留在 store）。</summary>
@@ -108,21 +131,58 @@ public static class StoreManager
         }
     }
 
-    /// <summary>仅桌面根目录下的文件算「桌面图标」（子文件夹内不算）。</summary>
-    public static bool IsOnDesktop(string path)
+    private static readonly StringComparer Paths = StringComparer.OrdinalIgnoreCase;
+
+    public static IReadOnlyList<string> DesktopRoots() =>
+        new[] { Environment.SpecialFolder.DesktopDirectory, Environment.SpecialFolder.CommonDesktopDirectory }
+            .Select(f => Environment.GetFolderPath(f)).Where(p => !string.IsNullOrWhiteSpace(p))
+            .Select(p => Path.TrimEndingDirectorySeparator(Path.GetFullPath(p))).Distinct(Paths).ToArray();
+
+    private static bool IsPublicDesktop(string path) => Paths.Equals(Path.GetDirectoryName(path),
+        Environment.GetFolderPath(Environment.SpecialFolder.CommonDesktopDirectory));
+
+    public static bool IsOnDesktop(string path) => IsOnDesktop(path, DesktopRoots());
+
+    public static bool IsOnDesktop(string path, IReadOnlyList<string> roots)
     {
-        try
+        if (!Path.IsPathFullyQualified(path)) return false;
+        string? dir = Path.GetDirectoryName(Path.TrimEndingDirectorySeparator(Path.GetFullPath(path)));
+        return dir != null && roots.Any(root => Paths.Equals(dir, Path.TrimEndingDirectorySeparator(root)));
+    }
+
+    /// <summary>拖入与设置页共用。处理旧引用、重装后重建的图标及配置落盘失败。</summary>
+    public static bool Add(string root, StackModel stack, string path, IReadOnlyList<string> desktops,
+        Action save)
+    {
+        path = Path.TrimEndingDirectorySeparator(Path.GetFullPath(path));
+        if (!Path.Exists(path)) throw new FileNotFoundException("文件已不存在，请重新选择。", path);
+        bool desktop = IsOnDesktop(path, desktops);
+        var known = stack.Members.FirstOrDefault(m => Paths.Equals(m.Path, path) ||
+            Paths.Equals(m.OriginalPath, path));
+        if (known != null && !desktop) return false;
+        if (known?.Kind == "moved" && Path.Exists(known.Path))
         {
-            string desktop = Path.GetFullPath(Environment.GetFolderPath(Environment.SpecialFolder.Desktop))
-                .TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
-            string? dir = Path.GetDirectoryName(Path.GetFullPath(path));
-            if (dir == null) return false;
-            dir = dir.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
-            return string.Equals(dir, desktop, StringComparison.OrdinalIgnoreCase) && File.Exists(path);
+            if (Paths.Equals(known.Path, path)) return false;
+            // 安装器可能重新生成同名文件。保留已经收纳的原件，防止覆盖或丢失。
+            throw new IOException("已有同名原件，请先将旧成员移出堆叠再收纳。");
         }
+
+        var member = desktop ? MoveFileIntoStack(root, stack, path) : new StackMember { Path = path };
+        int index = known == null ? stack.Members.Count : stack.Members.IndexOf(known);
+        if (known == null) stack.Members.Add(member);
+        else stack.Members[index] = member;
+        try { save(); }
         catch
         {
-            return false;
+            if (known == null) stack.Members.Remove(member);
+            else stack.Members[index] = known;
+            if (desktop)
+            {
+                try { RestoreMember(root, stack, member); }
+                catch (Exception ex) { throw new IOException($"保存失败，文件保留在 {member.Path}", ex); }
+            }
+            throw;
         }
+        return true;
     }
 }

@@ -20,6 +20,7 @@ public partial class SettingsWindow : Window
     private SettingsWindow()
     {
         InitializeComponent();
+        VersionText.Text = $"版本 {typeof(SettingsWindow).Assembly.GetName().Version!.ToString(3)}";
 
         BlurSlider.Value = ConfigStore.Settings.BlurRadius;
         BorderSlider.Value = ConfigStore.Settings.BorderWidth;
@@ -28,10 +29,15 @@ public partial class SettingsWindow : Window
         BorderValueText.Text = $"{BorderSlider.Value:0.#} px";
         AutostartCheck.IsChecked = IsAutostartEnabled();
         ShellMenuCheck.IsChecked = ConfigStore.Settings.ShellMenu;
+        AutoCollapseCheck.IsChecked = ConfigStore.Settings.AutoCollapseOnOpen;
         _loadingUi = false;
 
         BuildColorRow();
-        _allApps = AppScanner.Scan();
+        Loaded += async (_, _) =>
+        {
+            _allApps = await Task.Run(AppScanner.Scan);
+            RefreshAppList();
+        };
         RefreshStackList();
         RefreshAppList();
         LoadStackStyleEditor();
@@ -63,9 +69,9 @@ public partial class SettingsWindow : Window
         }
         else
         {
-            _instance.Activate();
             if (_instance.WindowState == WindowState.Minimized)
                 _instance.WindowState = WindowState.Normal;
+            _instance.Activate();
         }
     }
 
@@ -139,13 +145,9 @@ public partial class SettingsWindow : Window
         foreach (var member in stack.Members)
         {
             var panel = new StackPanel { Orientation = Orientation.Horizontal };
-            panel.Children.Add(new Image
-            {
-                Width = 24,
-                Height = 24,
-                Margin = new Thickness(0, 0, 10, 0),
-                Source = IconCache.Get(member.Path),
-            });
+            var icon = new Image { Width = 24, Height = 24, Margin = new Thickness(0, 0, 10, 0) };
+            IconCache.Set(icon, member.OpenPath);
+            panel.Children.Add(icon);
             panel.Children.Add(new TextBlock
             {
                 Text = VirtualShellItems.MemberDisplayName(member.Path),
@@ -265,7 +267,8 @@ public partial class SettingsWindow : Window
         var dlg = new Microsoft.Win32.OpenFileDialog
         {
             Title = "选择应用",
-            Filter = "程序和快捷方式 (*.lnk;*.exe)|*.lnk;*.exe|所有文件 (*.*)|*.*",
+            DereferenceLinks = false,
+            Filter = "程序和快捷方式 (*.lnk;*.url;*.exe)|*.lnk;*.url;*.exe|所有文件 (*.*)|*.*",
         };
         if (dlg.ShowDialog(this) != true) return;
         AddToSelectedStack(dlg.FileName);
@@ -295,28 +298,18 @@ public partial class SettingsWindow : Window
                 MessageBoxButton.OK, MessageBoxImage.Information);
             return;
         }
-        if (stack.Members.Any(m =>
-                string.Equals(m.Path, path, StringComparison.OrdinalIgnoreCase) ||
-                string.Equals(m.OriginalPath, path, StringComparison.OrdinalIgnoreCase)))
-        {
-            MessageBox.Show(this, "该应用已在此堆叠中。", "FoldDesktop",
-                MessageBoxButton.OK, MessageBoxImage.Information);
-            return;
-        }
         try
         {
-            if (StoreManager.IsOnDesktop(path))
+            if (!StoreManager.Add(ConfigStore.Root, stack, path, StoreManager.DesktopRoots(), ConfigStore.SaveStacks))
             {
-                var member = StoreManager.MoveFileIntoStack(ConfigStore.Root, stack, path);
-                if (member != null) stack.Members.Add(member);
+                MessageBox.Show(this, "该应用已在此堆叠中。", "FoldDesktop",
+                    MessageBoxButton.OK, MessageBoxImage.Information);
+                return;
             }
-            else
-            {
-                stack.Members.Add(new StackMember { Kind = "ref", Path = path });
-            }
-            ConfigStore.SaveStacks();
+            _allApps.RemoveAll(a => a.Path == path && !Path.Exists(path));
+            RefreshAppList();
+            IconCache.Clear();
             ConfigStore.RaiseChanged();
-            RefreshMemberList();
         }
         catch (Exception ex)
         {
@@ -518,6 +511,13 @@ public partial class SettingsWindow : Window
             MessageBox.Show(this, $"设置右键菜单失败：{ex.Message}", "FoldDesktop",
                 MessageBoxButton.OK, MessageBoxImage.Warning);
         }
+    }
+
+    private void AutoCollapseCheck_Changed(object sender, RoutedEventArgs e)
+    {
+        if (_loadingUi) return;
+        ConfigStore.Settings.AutoCollapseOnOpen = AutoCollapseCheck.IsChecked == true;
+        ConfigStore.SaveSettings();
     }
 
     private void RestoreAllBtn_Click(object sender, RoutedEventArgs e)

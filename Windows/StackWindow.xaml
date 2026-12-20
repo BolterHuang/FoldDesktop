@@ -17,71 +17,87 @@
     <Window.ContextMenu>
         <ContextMenu x:Name="StackMenu"/>
     </Window.ContextMenu>
-    <Grid x:Name="RootGrid" AllowDrop="True" Cursor="Hand">
-        <!-- 内容按超椭圆（iPhone 式 squircle）裁剪；描边走同一几何的 Path -->
-        <Grid x:Name="ClipHost">
-            <!-- 毛玻璃：负外边距让模糊有足够采样边，框架裁剪负责切边 -->
-            <Grid x:Name="BackdropHost" Margin="-72">
-                <Image x:Name="BackdropImage" Stretch="Fill"/>
-            </Grid>
-            <Border x:Name="Tint" Background="#40000000"/>
-
-            <!-- 收起态：三层扇形真图标 + 标签 -->
-            <Grid x:Name="CollapsedView">
-                <Grid x:Name="FanPlate" Width="56" Height="54"
-                      HorizontalAlignment="Center" VerticalAlignment="Top" Margin="0,8,0,0">
-                    <Image x:Name="FanBack" Width="33" Height="33" Opacity="0.72"
-                           HorizontalAlignment="Right" VerticalAlignment="Top"/>
-                    <Image x:Name="FanMid" Width="39" Height="39" Opacity="0.88"
-                           HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,4,3,0"/>
-                    <Image x:Name="FanFront" Width="44" Height="44"
-                           HorizontalAlignment="Left" VerticalAlignment="Bottom"/>
+    <Grid x:Name="Scene">
+        <Grid x:Name="RootGrid" AllowDrop="True" Cursor="Hand">
+            <!-- 内容按超椭圆（iPhone 式 squircle）裁剪；描边走同一几何的 Path -->
+            <Grid x:Name="ClipHost">
+                <!-- 毛玻璃：负外边距让模糊有足够采样边，框架裁剪负责切边 -->
+                <Grid x:Name="BackdropHost" Margin="-72">
+                    <Border x:Name="BackdropImage"/>
                 </Grid>
-                <TextBlock x:Name="EmptySign" Text="+" FontSize="30" FontWeight="Light"
-                           Foreground="#66FFFFFF" HorizontalAlignment="Center"
-                           VerticalAlignment="Top" Margin="0,12,0,0" Visibility="Collapsed"/>
-                <StackPanel HorizontalAlignment="Center" VerticalAlignment="Bottom" Margin="3,0,3,7">
-                    <TextBlock x:Name="NameText" Text="堆叠" FontSize="12" FontWeight="SemiBold"
-                               Foreground="White" TextAlignment="Center"
-                               TextTrimming="CharacterEllipsis" MaxWidth="76">
-                        <TextBlock.Effect>
-                            <DropShadowEffect BlurRadius="0" ShadowDepth="1" Opacity="0.85"/>
-                        </TextBlock.Effect>
-                    </TextBlock>
-                    <TextBlock x:Name="CountText" Text="0 项" FontSize="10"
-                               Foreground="#D9FFFFFF" TextAlignment="Center"
-                               TextTrimming="CharacterEllipsis">
-                        <TextBlock.Effect>
-                            <DropShadowEffect BlurRadius="0" ShadowDepth="1" Opacity="0.85"/>
-                        </TextBlock.Effect>
-                    </TextBlock>
-                </StackPanel>
-            </Grid>
+                <Border x:Name="Tint" Background="#40000000"/>
 
-            <!-- 展开态：框内网格完整展示成员 -->
-            <Grid x:Name="ExpandedView" Visibility="Collapsed" Margin="14,10,14,14">
-                <DockPanel>
-                    <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Margin="0,0,0,8">
-                        <TextBlock x:Name="ExpandedName" FontSize="14" FontWeight="SemiBold"
-                                   Foreground="White" VerticalAlignment="Center"
-                                   TextTrimming="CharacterEllipsis"/>
-                        <Button x:Name="CollapseButton" Width="30" Height="26" Margin="12,0,0,0"
-                                Background="#33FFFFFF" BorderBrush="#4DFFFFFF" BorderThickness="1"
-                                Cursor="Hand" ToolTip="收起">
-                            <Path Data="M 0,6 L 8,0 L 16,6" Stroke="White" StrokeThickness="2"
-                                  StrokeStartLineCap="Round" StrokeEndLineCap="Round"
-                                  StrokeLineJoin="Round"
-                                  HorizontalAlignment="Center" VerticalAlignment="Center"/>
-                        </Button>
+                <!-- 收起态：三层扇形真图标 + 标签 -->
+                <Grid x:Name="CollapsedView">
+                    <Grid x:Name="FanPlate" Width="56" Height="54"
+                          HorizontalAlignment="Center" VerticalAlignment="Top" Margin="0,8,0,0">
+                        <Image x:Name="FanBack" Width="33" Height="33" Opacity="0.72"
+                               HorizontalAlignment="Right" VerticalAlignment="Top"/>
+                        <Image x:Name="FanMid" Width="39" Height="39" Opacity="0.88"
+                               HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,4,3,0"/>
+                        <Image x:Name="FanFront" Width="44" Height="44"
+                               HorizontalAlignment="Left" VerticalAlignment="Bottom"/>
+                    </Grid>
+                    <Border x:Name="FoldBadge" Width="38" Height="38" CornerRadius="19"
+                            VerticalAlignment="Top" Margin="0,16,0,0" Opacity="0"
+                            Background="#54000000" BorderBrush="#62FFFFFF" BorderThickness="1"
+                            IsHitTestVisible="False">
+                        <Path Data="M 0,0 L 7,7 L 14,0" Stroke="White" StrokeThickness="2"
+                              StrokeLineJoin="Round" StrokeStartLineCap="Round" StrokeEndLineCap="Round"
+                              HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                    </Border>
+                    <TextBlock x:Name="EmptySign" Text="+" FontSize="30" FontWeight="Light"
+                               Foreground="#66FFFFFF" HorizontalAlignment="Center"
+                               VerticalAlignment="Top" Margin="0,12,0,0" Visibility="Collapsed"/>
+                    <StackPanel HorizontalAlignment="Center" VerticalAlignment="Bottom" Margin="3,0,3,7">
+                        <TextBlock x:Name="NameText" Text="堆叠" FontSize="12" FontWeight="SemiBold"
+                                   Foreground="White" TextAlignment="Center"
+                                   TextTrimming="CharacterEllipsis" MaxWidth="76">
+                            <TextBlock.Effect>
+                                <DropShadowEffect BlurRadius="0" ShadowDepth="1" Opacity="0.85"/>
+                            </TextBlock.Effect>
+                        </TextBlock>
+                        <TextBlock x:Name="CountText" Text="0 项" FontSize="10"
+                                   Foreground="#D9FFFFFF" TextAlignment="Center"
+                                   TextTrimming="CharacterEllipsis">
+                            <TextBlock.Effect>
+                                <DropShadowEffect BlurRadius="0" ShadowDepth="1" Opacity="0.85"/>
+                            </TextBlock.Effect>
+                        </TextBlock>
                     </StackPanel>
-                    <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-                        <WrapPanel x:Name="MemberPanel"/>
-                    </ScrollViewer>
-                </DockPanel>
+                </Grid>
+
+                <Border x:Name="ActiveMark" Height="3" Width="22" CornerRadius="1.5"
+                        Background="#FF83C9FF" VerticalAlignment="Bottom" Margin="0,0,0,2"
+                        Visibility="Collapsed" IsHitTestVisible="False"/>
+                <Grid x:Name="ExpandedView" Visibility="Collapsed" Margin="14,10,14,14">
+                    <DockPanel>
+                        <DockPanel DockPanel.Dock="Top" Margin="6,0,4,8">
+                            <Button x:Name="CollapseButton" DockPanel.Dock="Right" Width="30" Height="28"
+                                    Background="#22FFFFFF" BorderThickness="0" Cursor="Hand" ToolTip="收起">
+                                <Path Data="M 0,0 L 10,10 M 0,10 L 10,0" Stroke="White" StrokeThickness="1.5"
+                                      StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
+                            </Button>
+                            <TextBlock x:Name="ExpandedName" FontSize="14" FontWeight="SemiBold"
+                                       Foreground="White" VerticalAlignment="Center"
+                                       TextTrimming="CharacterEllipsis"/>
+                        </DockPanel>
+                        <Grid>
+                            <TextBlock x:Name="EmptyHint" Text="拖入桌面图标" Foreground="#CBFFFFFF"
+                                       HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                            <ScrollViewer x:Name="MemberScroll" VerticalScrollBarVisibility="Auto"
+                                          HorizontalScrollBarVisibility="Disabled">
+                                <WrapPanel x:Name="MemberPanel" HorizontalAlignment="Center"/>
+                            </ScrollViewer>
+                        </Grid>
+                    </DockPanel>
+                </Grid>
             </Grid>
+            <!-- 描边：与裁剪同一超椭圆几何 -->
+            <Path x:Name="FramePath" IsHitTestVisible="False" Stroke="#99FFFFFF"
+                  StrokeThickness="1.5" Fill="Transparent"/>
         </Grid>
-        <!-- 描边：与裁剪同一超椭圆几何 -->
-        <Path x:Name="FramePath" IsHitTestVisible="False" Stroke="#99FFFFFF"
-              StrokeThickness="1.5" Fill="Transparent"/>
+        <Canvas x:Name="FlightCanvas" IsHitTestVisible="False" Visibility="Hidden"
+                UseLayoutRounding="False" SnapsToDevicePixels="False" RenderOptions.BitmapScalingMode="Linear"/>
     </Grid>
 </Window>

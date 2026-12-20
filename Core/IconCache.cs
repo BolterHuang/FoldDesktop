@@ -33,14 +33,59 @@ public static class IconCache
     [DllImport("user32.dll")]
     private static extern bool DestroyIcon(IntPtr hIcon);
 
-    private static readonly Dictionary<string, BitmapSource> Cache = new(StringComparer.OrdinalIgnoreCase);
+    // 仅由 UI 线程操作字典。相同路径共享一次后台读取，旧结果不能写入已改用其他图标的控件。
+    private static readonly Dictionary<string, Task<BitmapSource?>> Cache = new(StringComparer.OrdinalIgnoreCase);
+    private static readonly SemaphoreSlim Slots = new(3);
+    private static readonly SemaphoreSlim RepairSlots = new(1);
 
-    public static BitmapSource? Get(string path)
+    // Shell 首次读取慢或源失效时仍有固定大小的图标，动画开始时不会从零尺寸跳出来。
+    private static readonly Lazy<BitmapSource> Placeholder = new(() =>
     {
-        if (Cache.TryGetValue(path, out var cached)) return cached;
-        var icon = Load(path);
-        if (icon != null) Cache[path] = icon;
+        var icon = Imaging.CreateBitmapSourceFromHIcon(System.Drawing.SystemIcons.Application.Handle,
+            Int32Rect.Empty, BitmapSizeOptions.FromEmptyOptions());
+        icon.Freeze();
         return icon;
+    });
+
+    public static Task<BitmapSource?> GetAsync(string path)
+    {
+        if (!Cache.TryGetValue(path, out var pending))
+            Cache[path] = pending = LoadAsync(path);
+        return pending;
+    }
+
+    public static async void Set(Image image, string? path)
+    {
+        if (path == null) { image.Tag = null; image.Source = null; return; }
+        var pending = GetAsync(path);
+        if (ReferenceEquals(image.Tag, pending)) return;
+        image.Tag = pending;
+        if (!pending.IsCompleted) image.Source = Placeholder.Value;
+        var icon = await pending;
+        if (ReferenceEquals(image.Tag, pending)) image.Source = icon ?? Placeholder.Value;
+    }
+
+    public static async Task<BitmapSource?> LoadAsync(string path)
+    {
+        try
+        {
+            // 失效的桌面引用可能需要枚举已安装程序，不能占住正常图标的全部并发槽。
+            await Slots.WaitAsync().ConfigureAwait(false);
+            try
+            {
+                var result = await Task.Run(() =>
+                    !File.Exists(path) && path.EndsWith(".lnk", StringComparison.OrdinalIgnoreCase)
+                        ? (Repair: true, Icon: null) : (Repair: false, Icon: Load(path)))
+                    .ConfigureAwait(false);
+                if (!result.Repair) return result.Icon;
+            }
+            finally { Slots.Release(); }
+
+            await RepairSlots.WaitAsync().ConfigureAwait(false);
+            try { return await Task.Run(() => Load(ShortcutResolver.Resolve(path))).ConfigureAwait(false); }
+            finally { RepairSlots.Release(); }
+        }
+        catch { return null; }
     }
 
     private static BitmapSource? Load(string path)

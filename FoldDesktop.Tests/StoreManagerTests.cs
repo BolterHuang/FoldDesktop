@@ -135,4 +135,85 @@ public class StoreManagerTests
         Assert.False(StoreManager.IsOnDesktop(
             Path.Combine(Path.GetTempPath(), Guid.NewGuid() + ".lnk")));
     }
+
+    [Fact]
+    public void DesktopRoots_ContainsUserAndCommonDesktops()
+    {
+        var roots = StoreManager.DesktopRoots();
+        Assert.NotEmpty(roots);
+        Assert.Contains(
+            Path.GetFullPath(Environment.GetFolderPath(Environment.SpecialFolder.Desktop)),
+            roots, StringComparer.OrdinalIgnoreCase);
+        string common = Environment.GetFolderPath(Environment.SpecialFolder.CommonDesktopDirectory);
+        if (common.Length > 0)
+        {
+            Assert.Contains(common, roots, StringComparer.OrdinalIgnoreCase);
+            Assert.True(StoreManager.IsOnDesktop(Path.Combine(common, "example.lnk")));
+        }
+        string desktop = Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory);
+        Assert.True(StoreManager.IsOnDesktop(Path.Combine(desktop, "app.lnk")));
+        Assert.False(StoreManager.IsOnDesktop(Path.Combine(desktop, "sub", "app.lnk")));
+    }
+
+    [Fact]
+    public void MoveSafe_WhenSourceDeleteFails_LeavesNoCopyWithInPlace()
+    {
+        // 复制成功但删除失败时，不能同时留下两份（「桌面和堆里都有」的根因之一）。
+        // 用目标目录已存在 + 源被独占打开来逼出这条路径。
+        string caseDir = TestDataRoot.NewCaseDir();
+        string src = NewFile(caseDir, "locked.lnk");
+        string destDir = Path.Combine(caseDir, "store");
+        Directory.CreateDirectory(destDir);
+        string dest = Path.Combine(destDir, "locked.lnk");
+
+        // 复制能否成功取决于 File.Copy 的共享模式；若它也被挡住，那这条路径本身无从构造
+        try
+        {
+            File.Copy(src, dest, overwrite: false);
+        }
+        catch
+        {
+            return; // 环境不支持构造该场景：跳过
+        }
+
+        // 已证明「复制能成功」，把它清掉，再用独占句柄让删除失败
+        File.Delete(dest);
+        using var hold = new FileStream(src, FileMode.Open, FileAccess.Read, FileShare.Read);
+
+        bool deleteBlocked;
+        try
+        {
+            File.Delete(src);
+            deleteBlocked = false;
+        }
+        catch
+        {
+            deleteBlocked = true;
+        }
+
+        if (!deleteBlocked)
+        {
+            // 当前环境删得掉（共享模式差异）：无法构造该失败路径，跳过
+            File.Delete(src);
+            return;
+        }
+
+        Assert.ThrowsAny<Exception>(() => StoreManager.MoveSafe(src, dest));
+
+        // 源必须还在（没丢文件），复制出来的那份必须已被清掉（不留重复）
+        Assert.True(File.Exists(src), "源文件不能被删掉");
+        Assert.False(File.Exists(dest), "删除失败时不能留下 store 里的副本");
+    }
+
+    [Fact]
+    public void DesktopFolder_RoundTripKeepsContents()
+    {
+        var dir = TestDataRoot.NewCaseDir();
+        var folder = Directory.CreateDirectory(Path.Combine(dir, "folder")).FullName;
+        var path = NewFile(folder, "child.txt");
+        var stored = StoreManager.MoveInto(folder, Path.Combine(dir, "store"));
+        Assert.False(Directory.Exists(folder));
+        StoreManager.Restore(stored, folder);
+        Assert.Equal("data", File.ReadAllText(path));
+    }
 }

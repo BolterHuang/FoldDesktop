@@ -26,7 +26,11 @@ public sealed class TrayIcon : IDisposable
             Visible = true,
             ContextMenuStrip = menu,
         };
-        _icon.DoubleClick += (_, _) => OpenSettingsRequested?.Invoke(this, EventArgs.Empty);
+        _icon.MouseClick += (_, e) =>
+        {
+            if (e.Button == MouseButtons.Left)
+                OpenSettingsRequested?.Invoke(this, EventArgs.Empty);
+        };
     }
 
     private static System.Drawing.Icon LoadAppIcon()

@@ -347,6 +347,8 @@
                             <TextBlock Text="FoldDesktop 设置"
                                        FontSize="13" Foreground="#F5F5F7"
                                        VerticalAlignment="Center"/>
+                            <TextBlock x:Name="VersionText" Style="{StaticResource Hint}"
+                                       Margin="12,0,0,0" VerticalAlignment="Center"/>
                         </StackPanel>
                         <StackPanel DockPanel.Dock="Right" Orientation="Horizontal"
                                     HorizontalAlignment="Right">
@@ -566,6 +568,15 @@
                                               Checked="ShellMenuCheck_Changed"
                                               Unchecked="ShellMenuCheck_Changed"/>
                                     <TextBlock Text="在桌面/文件夹空白处右键显示「新建堆叠」「FoldDesktop 设置」（Win11 在“显示更多选项”里）"
+                                               Style="{StaticResource Hint}" Margin="0,6,0,0"/>
+                                </StackPanel>
+                            </Border>
+                            <Border Style="{StaticResource Card}">
+                                <StackPanel>
+                                    <CheckBox x:Name="AutoCollapseCheck" Content="打开应用后自动收起"
+                                              Checked="AutoCollapseCheck_Changed"
+                                              Unchecked="AutoCollapseCheck_Changed"/>
+                                    <TextBlock Text="展开堆叠后，双击打开里面的文件/应用时自动把该堆叠收回"
                                                Style="{StaticResource Hint}" Margin="0,6,0,0"/>
                                 </StackPanel>
                             </Border>

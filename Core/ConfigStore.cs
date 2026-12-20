@@ -10,6 +10,8 @@ public sealed class AppSettings
     public bool Autostart { get; set; }
     /// <summary>桌面右键菜单（静态动词）是否注册，默认开。</summary>
     public bool ShellMenu { get; set; } = true;
+    /// <summary>展开态下打开堆内应用后，自动收起该堆。</summary>
+    public bool AutoCollapseOnOpen { get; set; }
 }
 
 public sealed class StackMember
@@ -18,6 +20,12 @@ public sealed class StackMember
     public string Kind { get; set; } = "ref";
     public string Path { get; set; } = "";
     public string? OriginalPath { get; set; }
+    /// <summary>用户为失效项重新选择的启动文件。收纳与还原仍使用原来的 Path。</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? LaunchPath { get; set; }
+
+    [JsonIgnore]
+    public string OpenPath => string.IsNullOrWhiteSpace(LaunchPath) ? Path : LaunchPath;
 }
 
 public sealed class StackModel

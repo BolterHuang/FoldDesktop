@@ -61,10 +61,10 @@ public class VirtualShellItemsTests
     }
 
     [Fact]
-    public void IconCache_LoadsSystemVirtualItemIcon()
+    public async Task IconCache_LoadsSystemVirtualItemIcon()
     {
         // shell32 应能为 ::{CLSID} 取到系统图标
-        var icon = IconCache.Get("::{20D04FE0-3AEA-1069-A2D8-08002B30309D}");
+        var icon = await IconCache.LoadAsync("::{20D04FE0-3AEA-1069-A2D8-08002B30309D}");
         Assert.NotNull(icon);
     }
 }
