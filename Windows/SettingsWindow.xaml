@@ -421,6 +421,10 @@
                                        VerticalAlignment="Center"/>
                             <TextBlock x:Name="VersionText" Style="{StaticResource Hint}"
                                        Margin="12,0,0,0" VerticalAlignment="Center"/>
+                            <Button x:Name="NewVersionBtn" Style="{StaticResource AccentBtn}"
+                                    Content="有新版本" Padding="10,3" Margin="10,0,0,0" FontSize="12"
+                                    VerticalAlignment="Center" Visibility="Collapsed"
+                                    Click="DownloadUpdate_Click"/>
                         </StackPanel>
                         <StackPanel DockPanel.Dock="Right" Orientation="Horizontal"
                                     HorizontalAlignment="Right">
@@ -638,7 +642,8 @@
                     </Grid>
 
                     <!-- ===== 通用 ===== -->
-                    <Grid x:Name="PageGeneral" Visibility="Collapsed">
+                    <ScrollViewer x:Name="PageGeneral" Visibility="Collapsed"
+                                  VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
                         <StackPanel>
                             <TextBlock Text="通用" Style="{StaticResource PageTitle}"/>
                             <Border Style="{StaticResource Card}">
@@ -669,6 +674,21 @@
                                 </StackPanel>
                             </Border>
                             <Border Style="{StaticResource Card}">
+                                <DockPanel>
+                                    <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                                        <Button x:Name="CheckUpdateBtn" Content="检查更新"
+                                                Style="{StaticResource GhostBtn}" Click="CheckUpdate_Click"/>
+                                        <Button x:Name="DownloadUpdateBtn" Content="下载更新" Margin="8,0,0,0"
+                                                Style="{StaticResource AccentBtn}" Visibility="Collapsed"
+                                                Click="DownloadUpdate_Click"/>
+                                    </StackPanel>
+                                    <StackPanel VerticalAlignment="Center">
+                                        <TextBlock Text="软件更新" Style="{StaticResource SectionTitle}"/>
+                                        <TextBlock x:Name="UpdateStatus" Style="{StaticResource Hint}"/>
+                                    </StackPanel>
+                                </DockPanel>
+                            </Border>
+                            <Border Style="{StaticResource Card}">
                                 <StackPanel>
                                     <TextBlock Text="收纳的桌面文件" Style="{StaticResource SectionTitle}"/>
                                     <Button x:Name="RestoreAllBtn" Content="还原所有已收纳的桌面文件"
@@ -681,7 +701,7 @@
                             <TextBlock Text="数据与收纳目录：%LOCALAPPDATA%\FoldDesktop"
                                        Style="{StaticResource Hint}"/>
                         </StackPanel>
-                    </Grid>
+                    </ScrollViewer>
                 </Grid>
             </Grid>
         </Grid>

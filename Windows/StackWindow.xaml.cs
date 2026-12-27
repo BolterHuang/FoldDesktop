@@ -450,9 +450,9 @@ public partial class StackWindow : Window
             BuildMemberPanel();
             return;
         }
-        IconCache.Set(FanFront, n > 0 ? _stack.Members[0].OpenPath : null);
-        IconCache.Set(FanMid, n > 1 ? _stack.Members[1].OpenPath : null);
-        IconCache.Set(FanBack, n > 2 ? _stack.Members[2].OpenPath : null);
+        IconCache.Set(FanFront, _stack.Members.ElementAtOrDefault(0));
+        IconCache.Set(FanMid, _stack.Members.ElementAtOrDefault(1));
+        IconCache.Set(FanBack, _stack.Members.ElementAtOrDefault(2));
         FanMid.Visibility = n >= 2 ? Visibility.Visible : Visibility.Collapsed;
         FanBack.Visibility = n >= 3 ? Visibility.Visible : Visibility.Collapsed;
         // 先让各堆的封面图标加载，空闲时准备首屏成员，首次点击也能完整展开。
@@ -461,7 +461,7 @@ public partial class StackWindow : Window
             {
                 if (_closed) return;
                 foreach (var member in _stack.Members.Skip(3).Take(29))
-                    _ = IconCache.GetAsync(member.OpenPath);
+                    _ = IconCache.GetAsync(member);
             }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
     }
 
@@ -493,7 +493,7 @@ public partial class StackWindow : Window
                 VerticalAlignment = VerticalAlignment.Top,
                 Margin = new Thickness(0, 4, 0, 0),
             };
-            IconCache.Set(icon, member.OpenPath);
+            IconCache.Set(icon, member);
             var name = new TextBlock
             {
                 Text = VirtualShellItems.MemberDisplayName(member.Path),

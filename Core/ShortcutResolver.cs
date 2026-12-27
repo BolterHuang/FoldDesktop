@@ -71,7 +71,7 @@ public static class ShortcutResolver
             && target.StartsWith(parent + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);
     }
 
-    private static (string Target, string Arguments)? ReadLink(string path)
+    internal static (string Target, string Arguments, string IconLocation)? ReadLink(string path, bool readIcon = false)
     {
         object? shell = null, link = null;
         try
@@ -79,7 +79,7 @@ public static class ShortcutResolver
             shell = Activator.CreateInstance(Type.GetTypeFromProgID("WScript.Shell", true)!);
             link = ((dynamic)shell!).CreateShortcut(path);
             return (Environment.ExpandEnvironmentVariables((string)((dynamic)link).TargetPath),
-                (string)((dynamic)link).Arguments);
+                (string)((dynamic)link).Arguments, readIcon ? (string)((dynamic)link).IconLocation : "");
         }
         catch { return null; }
         finally { Release(link); Release(shell); }

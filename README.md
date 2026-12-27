@@ -10,7 +10,7 @@
   <img src="https://img.shields.io/badge/platform-Windows%2010%2B%20x64-0078D6?logo=windows" alt="Platform" />
   <img src="https://img.shields.io/badge/.NET-8.0-512BD4?logo=dotnet" alt=".NET 8" />
   <img src="https://img.shields.io/badge/UI-WPF-0A84FF" alt="WPF" />
-  <img src="https://img.shields.io/badge/version-0.0.2-informational" alt="Version" />
+  <img src="https://img.shields.io/badge/version-0.0.3-informational" alt="Version" />
   <img src="https://img.shields.io/badge/language-简体中文-34C759" alt="Language" />
 </p>
 
@@ -49,7 +49,9 @@ FoldDesktop 是一款运行在 Windows 桌面上的开源桌面整理工具：�
 - **设置窗口**：
   - **堆叠管理**：新建 / 重命名 / 删除堆叠，管理成员移出，从开始菜单与桌面扫描应用（带搜索），或浏览选择 `.lnk` / `.exe` 加入当前堆叠。
   - **外观**：设置全局模糊度与描边宽度，也可为各堆叠单独调整模糊度、描边宽度和颜色。
-  - **通用**：开机自动启动、桌面右键菜单开关、打开应用后自动收起、还原所有已收纳的桌面文件。
+  - **通用**：开机自动启动、桌面右键菜单开关、打开应用后自动收起、检查更新、还原所有已收纳的桌面文件。
+- **软件更新**会在启动时和每 6 小时检查一次 GitHub 正式版。发现新版后，点击设置窗口版本号旁的「有新版本」或「通用」中的「下载更新」，选择保存位置。安装包优先通过 gh-proxy.com 加速下载，校验大小和 SHA-256 后由用户运行安装。若无法直接从 GitHub 取得版本信息，会通过加速站查询并从 GitHub 直下载安装包。缺少匹配的安装包或校验值时可前往发布页。
+- **快捷方式图标**支持读取 Windows 快捷方式的自定义图标、目标程序的图标，以及 Steam 等平台在 .url 文件中指定的游戏图标。
 - **系统集成**：常驻托盘（新建堆叠 / 设置 / 退出）；桌面空白处右键出现「新建堆叠」「FoldDesktop 设置」；单实例运行，再次启动时把请求转发给已有实例；开机自启时静默驻留。
 - **流畅的展开动画**：图标沿曲线从堆叠飞向网格、收起时反向飞回；由原生 DirectComposition 合成层驱动，缺少 `FoldMotion.dll` 时自动回退为 WPF 动画。
 - **失效项容错**：成员原路径失效时可右键「重新指定启动文件…」（保留原收纳文件），也可恢复原启动文件；快捷方式优先交给 Shell 解析，保留启动参数与 URL 协议。
@@ -67,7 +69,7 @@ FoldDesktop 是一款运行在 Windows 桌面上的开源桌面整理工具：�
 
 ### 使用安装包
 
-运行 `public\FoldDesktop-Setup-0.0.2.exe`，按向导完成安装（默认安装到当前用户的 `%LOCALAPPDATA%\Programs\FoldDesktop`，无需管理员权限）。
+运行 `public\FoldDesktop-Setup-0.0.3.exe`，按向导完成安装（默认安装到当前用户的 `%LOCALAPPDATA%\Programs\FoldDesktop`，无需管理员权限）。
 
 > `public\` 目录已写入 `.gitignore`，不随仓库提交；如本地没有安装包，请参照[打包安装程序](#打包安装程序)自行生成。
 
@@ -189,7 +191,9 @@ powershell -ExecutionPolicy Bypass -File installer\build-installer.ps1
 powershell -ExecutionPolicy Bypass -File installer\build-installer.ps1 -IsccPath "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
 ```
 
-产物输出到 `public\FoldDesktop-Setup-<版本>.exe`（当前为 `0.0.2`）。安装脚本仅使用当前用户权限写入 `HKCU`，卸载时会清理指向本安装目录的开机启动项与桌面右键菜单注册表项。
+产物输出到 `public\FoldDesktop-Setup-<版本>.exe`（当前为 `0.0.3`）。安装脚本仅使用当前用户权限写入 `HKCU`，卸载时会清理指向本安装目录的开机启动项与桌面右键菜单注册表项。
+
+发布更新时，请使用 `v<版本>` 标签创建 GitHub 正式 Release，并上传同版本的 `FoldDesktop-Setup-<版本>.exe`。应用会忽略草稿和预发布版本。
 
 ## 项目结构
 
@@ -212,6 +216,8 @@ FoldDesktop/
 │  ├─ MotionCompositor.cs         # DirectComposition 原生动画调用封装
 │  ├─ MotionMember.cs             # 动画成员数据
 │  ├─ IconCache.cs                # 图标提取与缓存
+│  ├─ UpdateClient.cs             # GitHub 正式版查询、加速下载与校验
+│  ├─ UpdateService.cs            # 定时检查与更新状态
 │  ├─ ScreenUtil.cs               # 多显示器物理像素坐标工具
 │  ├─ ShellMenu.cs                # HKCU 桌面右键静态动词注册
 │  ├─ Superellipse.cs             # squircle 超椭圆几何
@@ -221,6 +227,7 @@ FoldDesktop/
 │  ├─ StackWindow.xaml(.cs)       # 堆叠卡片与展开面板
 │  ├─ StackWindow.Motion.cs       # 展开 / 收起动画编排
 │  ├─ SettingsWindow.xaml(.cs)    # 设置窗口（堆叠管理 / 外观 / 通用）
+│  ├─ SettingsWindow.Updates.cs   # 版本提示与下载操作
 │  └─ PromptDialog.xaml(.cs)      # 新建 / 重命名命名弹窗
 ├─ Tray/TrayIcon.cs               # 托盘图标与菜单
 ├─ Native/
@@ -250,7 +257,7 @@ FoldDesktop/
 - 堆叠是桌面图标层之上的浮层，**不接管、不隐藏**原生桌面图标；卡片可被普通应用窗口正常遮挡。
 - Windows 11 x64 优先使用实时模糊。Windows 10、高对比度模式或原生合成器不可用时使用静态壁纸模拟，无法读取壁纸时显示半透明底色。
 - 公共桌面（`C:\Users\Public\Desktop`）与桌面子文件夹中的项目按引用（`ref`）处理，不移动实体文件。
-- 暂不支持自动分类规则、堆叠内拖拽排序、堆叠间移动成员、云同步与自动更新。
+- 暂不支持自动分类规则、堆叠内拖拽排序、堆叠间移动成员、云同步与静默安装更新。
 - 桌面右键菜单通过 `HKCU` 静态动词注册，在 Windows 11 中位于经典菜单 /「显示更多选项」内。
 
 ## 参与贡献

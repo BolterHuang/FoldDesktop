@@ -7,6 +7,7 @@ namespace FoldDesktop;
 
 public partial class App : Application
 {
+    internal static UpdateService Updates { get; } = new();
     private Mutex? _singleInstanceMutex;
     private bool _primaryInstance;
     private TrayIcon? _tray;
@@ -56,6 +57,7 @@ public partial class App : Application
         _tray = new TrayIcon();
         _tray.NewStackRequested += (_, _) => CreateStack();
         _tray.OpenSettingsRequested += (_, _) => SettingsWindow.ShowSingleton();
+        Updates.Start();
 
         // 启动行为：--silent（开机自启）静默驻留；--new-stack 建堆叠；默认打开设置
         if (newStack) CreateStack();
@@ -85,6 +87,7 @@ public partial class App : Application
 
     protected override void OnExit(ExitEventArgs e)
     {
+        Updates.Dispose();
         if (_primaryInstance)
         {
             _ipcRunning = false;

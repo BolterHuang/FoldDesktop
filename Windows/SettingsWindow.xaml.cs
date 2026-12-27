@@ -25,7 +25,9 @@ public partial class SettingsWindow : Window
     private SettingsWindow()
     {
         InitializeComponent();
-        VersionText.Text = $"版本 v{typeof(SettingsWindow).Assembly.GetName().Version!.ToString(3)}";
+        VersionText.Text = $"版本 {UpdateService.VersionLabel}";
+        App.Updates.Changed += RefreshUpdateStatus;
+        RefreshUpdateStatus();
 
         BlurSlider.Value = ConfigStore.Settings.BlurRadius;
         BorderSlider.Value = ConfigStore.Settings.BorderWidth;
@@ -60,6 +62,8 @@ public partial class SettingsWindow : Window
         ConfigStore.ConfigChanged += OnConfigChanged;
         Closed += (_, _) =>
         {
+            App.Updates.Changed -= RefreshUpdateStatus;
+            _download?.Cancel();
             ConfigStore.ConfigChanged -= OnConfigChanged;
             FlushAppearance();
             _instance = null;
@@ -149,7 +153,7 @@ public partial class SettingsWindow : Window
         {
             var panel = new StackPanel { Orientation = Orientation.Horizontal };
             var icon = new Image { Width = 24, Height = 24, Margin = new Thickness(0, 0, 10, 0) };
-            IconCache.Set(icon, member.OpenPath);
+            IconCache.Set(icon, member);
             panel.Children.Add(icon);
             panel.Children.Add(new TextBlock
             {

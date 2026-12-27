@@ -11,7 +11,7 @@
     <RootNamespace>FoldDesktop</RootNamespace>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <ApplicationIcon>Assets\app.ico</ApplicationIcon>
-    <Version>0.0.2</Version>
+    <Version>0.0.3</Version>
     <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
     <AssemblyTitle>FoldDesktop</AssemblyTitle>
     <Product>FoldDesktop</Product>
@@ -22,6 +22,7 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <InternalsVisibleTo Include="FoldDesktop.Tests" />
     <!-- 测试项目嵌套在仓库根目录下，不能被主项目默认 glob 吃进去 -->
     <Compile Remove="FoldDesktop.Tests\**" />
     <None Remove="FoldDesktop.Tests\**" />
